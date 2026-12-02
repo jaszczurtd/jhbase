@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Local acceptance of the jhbase library on Linux. The gate installs nothing:
-# scripts/ensure_tools.sh provides the pinned tools below the tools root first.
+# Acceptance of the jhbase library on Linux. --prepare bootstraps the pinned
+# dependencies for the selected stages. Test runs only check dependencies.
 set -euo pipefail
 
 JB_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -9,6 +9,7 @@ JB_TOOLS="${JHBASE_TOOLS_ROOT:-${JB_ROOT}/.build/tools}"
 JB_JOBS=4
 JB_STAGE=""
 JB_COMMIT=""
+JB_PREPARE=0
 JB_STAGES=(host sanitizers memcheck fuzz freestanding comparison clean analysis quality)
 while (($#)); do
   case "$1" in
@@ -18,18 +19,26 @@ while (($#)); do
       if (($#)) && [[ "$1" != -* ]]; then JB_COMMIT="$1"; shift; fi ;;
     --hal-root) JB_HAL="${2:?--hal-root needs a path}"; shift 2 ;;
     --tools-root) JB_TOOLS="${2:?--tools-root needs a path}"; shift 2 ;;
+    --prepare) JB_PREPARE=1; shift ;;
     --list-stages) printf '%s\n' "${JB_STAGES[@]}"; exit 0 ;;
     -j) JB_JOBS="${2:?missing job count}"; shift 2 ;;
     -j[0-9]*) JB_JOBS="${1#-j}"; shift ;;
     --help)
       printf '%s\n' 'Usage: ./runalltests.sh [--stage NAME] [--commit [REF]] [--hal-root PATH]' \
-        '                       [--tools-root PATH] [-j N]'
+        '                       [--tools-root PATH] [-j N]' \
+        '       ./runalltests.sh --prepare [--stage NAME] [--tools-root PATH] [-j N]'
       exit 0 ;;
     *) printf 'Unknown argument: %s\n' "$1" >&2; exit 2 ;;
   esac
 done
 [[ "$JB_JOBS" =~ ^[1-9][0-9]*$ ]] || { printf '%s\n' 'Invalid job count' >&2; exit 2; }
-JB_HAL="$(cd "$JB_HAL" && pwd -P)"
+if ((JB_PREPARE)) && [[ -n "$JB_COMMIT" ]]; then
+  printf '%s\n' '--prepare applies to the current checkout' >&2
+  exit 2
+fi
+if ((!JB_PREPARE)); then
+  JB_HAL="$(cd "$JB_HAL" && pwd -P)"
+fi
 mkdir -p "$JB_TOOLS"
 JB_TOOLS="$(cd "$JB_TOOLS" && pwd -P)"
 JB_GATE="${JB_ROOT}/.build/gate"
@@ -76,7 +85,7 @@ if [[ -n "$JB_STAGE" ]]; then
   JB_STAGES=("$JB_STAGE")
 fi
 
-# Verify the pinned tools the selected stages use; the check downloads nothing.
+# Preparation and verification share the same list of pinned dependencies.
 jb_tools_needed=()
 for jb_name in "${JB_STAGES[@]}"; do
   case "$jb_name" in
@@ -92,6 +101,15 @@ for jb_name in "${JB_STAGES[@]}"; do
     [[ " ${jb_tools_needed[*]-} " == *" ${jb_tool} "* ]] || jb_tools_needed+=("$jb_tool")
   done
 done
+if ((JB_PREPARE)); then
+  if ((${#jb_tools_needed[@]})); then
+    "${JB_ROOT}/scripts/ensure_tools.sh" --tools-root "$JB_TOOLS" -j "$JB_JOBS" "${jb_tools_needed[@]}"
+  fi
+  if [[ " ${JB_STAGES[*]} " == *' comparison '* ]]; then
+    "${JB_ROOT}/scripts/prepare_comparison.sh"
+  fi
+  exit 0
+fi
 if ((${#jb_tools_needed[@]})); then
   "${JB_ROOT}/scripts/ensure_tools.sh" --check --tools-root "$JB_TOOLS" "${jb_tools_needed[@]}"
 fi
@@ -137,6 +155,42 @@ sanitizers() {
       --output-junit "${JB_GATE}/sanitizers/ctest.xml"
 }
 
+memcheck_host() (
+  local jb_logs jb_pid jb_parent_log jb_log jb_rc=0
+  jb_logs="$(mktemp -d "${JB_GATE}/memcheck/valgrind-XXXXXXXX")" || return 1
+  trap 'rm -rf -- "$jb_logs"' EXIT
+  (
+    printf '%s\n' "$BASHPID" > "${jb_logs}/parent.pid" || exit 1
+    exec valgrind --error-exitcode=99 --leak-check=full --show-leak-kinds=all \
+      --errors-for-leak-kinds=all --error-markers=JHBASE_MEMCHECK_BEGIN,JHBASE_MEMCHECK_END \
+      --log-file="${jb_logs}/%p.log" "$@"
+  ) || jb_rc=$?
+  read -r jb_pid < "${jb_logs}/parent.pid" || return 1
+  jb_parent_log="${jb_logs}/${jb_pid}.log"
+  cat "$jb_parent_log" >&2 || jb_rc=1
+
+  # A successful exec can leave only a banner in the forked child's log.
+  # A child reporting a launch error exits with the inherited heap still
+  # reachable. Keep every other memory error, even in an unfinished report.
+  for jb_log in "${jb_logs}"/*.log; do
+    [[ "$jb_log" == "$jb_parent_log" || ! -s "$jb_log" ]] && continue
+    if ! awk '
+      /^==[0-9]+== JHBASE_MEMCHECK_BEGIN$/ { marked++ }
+      /^==[0-9]+== [0-9,]+ bytes in [0-9,]+ blocks are still reachable in loss record / { reachable++ }
+      /^==[0-9]+== ERROR SUMMARY: [0-9,]+ errors from / {
+        gsub(/,/, "", $4)
+        errors = $4 + 0
+        summaries++
+      }
+      END { exit !(summaries == 1 ? errors == reachable : summaries == 0 && marked == 0) }
+    ' "$jb_log"; then
+      cat "$jb_log" >&2
+      jb_rc=99
+    fi
+  done
+  return "$jb_rc"
+)
+
 memcheck() {
   configure "${JB_GATE}/memcheck" -DJHBASE_LTO=ON -DJHBASE_UNICODE=ON
   for jb_test in test_utf8 test_json test_numbers test_writer test_containers test_map test_endian \
@@ -148,8 +202,7 @@ memcheck() {
     valgrind --error-exitcode=99 --leak-check=full --show-leak-kinds=all \
       --errors-for-leak-kinds=all "${JB_GATE}/memcheck/${jb_test}"
   done
-  valgrind --error-exitcode=99 --leak-check=full --show-leak-kinds=all \
-    --errors-for-leak-kinds=all "${JB_GATE}/memcheck/test_host_memcheck" "${JB_GATE}/memcheck/host-files"
+  memcheck_host "${JB_GATE}/memcheck/test_host_memcheck" "${JB_GATE}/memcheck/host-files"
   valgrind --error-exitcode=99 --leak-check=full --show-leak-kinds=all \
     --errors-for-leak-kinds=all "${JB_GATE}/memcheck/test_filesystem" "${JB_GATE}/memcheck/filesystem-files"
   valgrind --error-exitcode=99 --leak-check=full --show-leak-kinds=all \

@@ -2,7 +2,7 @@
 # Fetch research snapshots only. Nothing is installed or linked into jhbase.
 set -euo pipefail
 jb_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-jb_reference="${jb_root}/.build/comparison"
+jb_reference="${JHBASE_COMPARISON_ROOT:-${jb_root}/.build/comparison}"
 mkdir -p "$jb_reference"
 fetch() {
   local jb_name="$1" jb_url="$2" jb_tag="$3" jb_revision="$4"

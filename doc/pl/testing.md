@@ -44,21 +44,19 @@ UTF-8. Ograniczony przebieg jest smoke testem, nie dowodem pełnego pokrycia.
 Przygotuj raz źródła porównania, a potem uruchom pełną bramkę Linuksa:
 
 ```sh
-./scripts/ensure_tools.sh
-./scripts/prepare_comparison.sh
+./runalltests.sh --prepare -j4
 ./runalltests.sh -j4
 ./runalltests.sh --list-stages
 ./runalltests.sh --stage host -j4
 ```
 
-Oba skrypty przygotowania pobierają wyłącznie przypiętą, zweryfikowaną
-zawartość. Narzędzia i źródła porównania trafiają do `.build`, a utf8proc,
-libarchive, zlib, curl i dane zgodności Unicode do swoich ignorowanych katalogów
-źródeł i fixture.
-Sama bramka niczego nie pobiera; brak lub zmiana zależności kończą się
-poleceniem naprawy. Zobacz [zależności](dependencies.md)
-i [wybór parsera](parser-choice.md).
-Etap `comparison` pozwala wskazać cache przez `JHBASE_COMPARISON_ROOT`.
+`--prepare --stage NAME` pobiera przypięte zależności wybranego etapu.
+Przebieg testów sprawdza istniejące zależności i podaje polecenie naprawy,
+jeśli którejś brakuje lub została zmieniona. Narzędzia i źródła porównania
+trafiają do `.build`. Biblioteki i dane zgodności Unicode trafiają do
+ignorowanych katalogów źródeł i fixture. `JHBASE_COMPARISON_ROOT` wskazuje
+cache porównania na etapie przygotowania i testów. Zobacz
+[zależności](dependencies.md) i [wybór parsera](parser-choice.md).
 
 `--commit [REF]` uruchamia runner wskazanego commita z czystego worktree na
 odłączonym HEAD, a następnie usuwa to worktree. Domyślnie sprawdza HEAD,
@@ -91,10 +89,9 @@ publiczny status musi zachować 32 bity z `-fshort-enums`, bez selektora.
 Test przechwytujący alokacje przez linker GNU jest właściwy dla Linuksa.
 
 Cross kompilacja i statyczne raporty `.su` nie potwierdzają czasu na urządzeniu,
-maksymalnego stosu runtime ani rozmiaru zlinkowanego firmware; to dają
+maksymalnego stosu runtime ani rozmiaru zlinkowanego firmware. Te dane podają
 [pomiary na urządzeniach](#pomiary-na-urządzeniach). Wynik Linuksa nie
-potwierdza odbioru MSVC/Win32. Biblioteka nie ma obecnie jobów CI. Te testy
-nie uruchamiają produkcyjnych generatorów.
+potwierdza odbioru MSVC/Win32. Te testy nie uruchamiają produkcyjnych generatorów.
 
 Bramka hosta sprawdza build z Unicode wyłączonym i włączonym. Sanitizery,
 Valgrind, fuzzer JSON/UTF-8 i czysty build obejmują adapter NFC oraz właściwe
@@ -102,6 +99,20 @@ Valgrind, fuzzer JSON/UTF-8 i czysty build obejmują adapter NFC oraz właściwe
 `NormalizationTest.txt` i regresję pomiaru z buforem NULL. Freestanding
 linkuje każdy profil z NFC i bez niego, w obu szukając symboli alokacji.
 Windows również sprawdza oba ustawienia modułu dla każdej architektury.
+
+## GitHub Actions
+
+Workflow sprawdza wszystkie commity przekazane w zdarzeniu push na gałąź,
+także gdy push zawiera kilka commitów. Dla pull requestów testuje commit
+scalenia przygotowany przez GitHub. Można go też uruchomić ręcznie. Push
+ponad limit matrycy GitHub wynoszący 256 commitów kończy się jawnym błędem.
+
+Ubuntu 24.04 uruchamia każdy etap z `runalltests.sh --list-stages`. Windows
+Server 2022 uruchamia `runalltests.ps1` dla MSVC x64 i Win32, każdą architekturę
+z Unicode i bez niego. Joby korzystają z przypiętego fixture liczb HAL
+i nie wymagają sprzętu. Kontrola **CI passed** wymaga zaliczenia całej macierzy.
+Raporty testów i dane wejściowe ewentualnych awarii fuzzerów są w artefaktach
+przebiegu. [Workflow](../../.github/workflows/ci.yml)
 
 ## Testy plików hosta
 
@@ -115,6 +126,12 @@ kod produkcyjny nie ma przełącznika wymuszania awarii. Program hosta dla Valgr
 korzysta z produkcyjnego alokatora bez tych podmian, tak jak przykłady
 kontenerów. Test filesystemu dostarcza własny alokator do sprawdzania awarii
 alokacji i liczby niezwróconych bloków.
+
+Runner zapisuje osobny raport Valgrinda dla każdego PID w teście hosta.
+Proces główny przechodzi pełną kontrolę wycieków. Potomek kończący się
+przed `exec` może zachować odwołania do pamięci odziedziczonej po rodzicu.
+Runner pomija raport potomka zawierający wyłącznie `still reachable`.
+Pozostałe zgłoszenia potomków wypisuje i zatrzymuje etap.
 
 Regresje filesystemu obejmują junction z końcową kropką/spacją, pliki read-only,
 zmianę wielkości liter nazwy i hardlinki na Windows. Linux sprawdza podmianę
@@ -207,8 +224,9 @@ curl z przypiętym checkoutem.
 
 ## Kontrole commitów
 
-`./scripts/ensure_tools.sh` ustawia `core.hooksPath` na katalog `.githooks`
-przechowywany w repozytorium. Aby skonfigurować go osobno, wykonaj
+`./runalltests.sh --prepare` uruchamia `./scripts/ensure_tools.sh`, żeby
+zainstalować narzędzia. Ten skrypt ustawia `core.hooksPath` na katalog
+`.githooks` z repozytorium. Aby skonfigurować go osobno, wykonaj
 `git config core.hooksPath .githooks`. Hook `commit-msg` wymaga tematu
 w formacie Conventional Commits (`type(scope): subject`, najwyżej 100 znaków).
 

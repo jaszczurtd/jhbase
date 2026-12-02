@@ -50,6 +50,9 @@ publish() { printf '%s\n' "$3" > "$1/${jb_stamp}"; rm -rf "$2"; mv "$1" "$2"; }
 # checkout REPO REF DIR: shallow fetch of exactly REF.
 checkout() {
   git init -q "$3"
+  # Keep the bytes of pinned files even when upstream marks them as text.
+  mkdir -p "$3/.git/info"
+  printf '%s\n' '* -text -eol -filter -ident -working-tree-encoding' > "$3/.git/info/attributes"
   git -C "$3" fetch -q --depth 1 "$1" "$2"
   git -C "$3" checkout -q --detach FETCH_HEAD
   [[ "$(git -C "$3" rev-parse HEAD)" == "$2" ]] || fail "Fetched $1 is not $2"
@@ -70,12 +73,14 @@ download() {
 
 ensure_unity() {
   local dir="${jb_tools}/Unity" pin="unity|${UNITY_REF}" work
-  if ready "$dir" "$pin" && [[ "$(git -C "$dir" rev-parse HEAD)" == "$UNITY_REF" ]]; then
+  if ready "$dir" "$pin" && [[ "$(git -C "$dir" rev-parse HEAD)" == "$UNITY_REF" ]] &&
+    cmake "-DJHBASE_UNITY_ROOT=${dir}" -P "${jb_root}/cmake/dependencies.cmake" >/dev/null 2>&1; then
     return
   fi
   missing unity "$dir"
   work="$(staging "$dir")"
   checkout "$UNITY_REPO" "$UNITY_REF" "$work"
+  cmake "-DJHBASE_UNITY_ROOT=${work}" -P "${jb_root}/cmake/dependencies.cmake"
   publish "$work" "$dir" "$pin"
   printf 'Unity %s ready: %s\n' "$UNITY_VERSION" "$dir"
 }

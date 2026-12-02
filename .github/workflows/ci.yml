@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  revisions:
+    name: Select commits
+    if: github.event_name != 'push' || !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      commits: ${{ steps.select.outputs.commits }}
+    steps:
+      - id: select
+        name: List commits from the event
+        shell: bash
+        run: |
+          commits=$(jq -ce --arg event "$GITHUB_EVENT_NAME" --arg head "$GITHUB_SHA" '
+            [if $event == "push" then .commits[].id else empty end, $head]
+            | unique
+            | if all(.[]; type == "string" and test("^[0-9a-f]{40}$")) then .
+              else error("Invalid commit SHA in GitHub event") end
+            | if length <= 256 then . else error("Push exceeds the GitHub Actions matrix limit of 256 commits") end
+          ' "$GITHUB_EVENT_PATH")
+          printf 'commits=%s\n' "$commits" >> "$GITHUB_OUTPUT"
+
+  test:
+    name: ${{ matrix.commit }}
+    needs: revisions
+    strategy:
+      fail-fast: false
+      matrix:
+        commit: ${{ fromJSON(needs.revisions.outputs.commits) }}
+    uses: ./.github/workflows/test-commit.yml
+    with:
+      commit: ${{ matrix.commit }}
+
+  passed:
+    name: CI passed
+    needs: [revisions, test]
+    if: ${{ always() && (github.event_name != 'push' || !github.event.deleted) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      REVISIONS_RESULT: ${{ needs.revisions.result }}
+      TEST_RESULT: ${{ needs.test.result }}
+    steps:
+      - name: Require all jobs to pass
+        shell: bash
+        run: |
+          printf 'Commit selection: %s\nTest matrix: %s\n' "$REVISIONS_RESULT" "$TEST_RESULT"
+          test "$REVISIONS_RESULT" = success && test "$TEST_RESULT" = success

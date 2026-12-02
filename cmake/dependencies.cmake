@@ -17,3 +17,7 @@ function(jb_check_unity)
   jb_require_hash("${JHBASE_UNITY_ROOT}/src/unity.h" "${jb_unity_h_sha}")
   jb_require_hash("${JHBASE_UNITY_ROOT}/src/unity_internals.h" "${jb_unity_internals_sha}")
 endfunction()
+
+if(CMAKE_SCRIPT_MODE_FILE AND DEFINED JHBASE_UNITY_ROOT)
+  jb_check_unity()
+endif()

@@ -1,0 +1,167 @@
+name: Test jhbase commit
+
+on:
+  workflow_call:
+    inputs:
+      commit:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  HAL_FIXTURE_REF: 491067b38e38d36c46eeee89d9e86a2f74d24d12
+
+jobs:
+  stages:
+    name: List Linux stages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      stages: ${{ steps.plan.outputs.stages }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - id: plan
+        shell: bash
+        run: |
+          stages=$(./runalltests.sh --list-stages | jq -Rnc '[inputs] | select(length > 0)')
+          test -n "$stages"
+          printf 'stages=%s\n' "$stages" >> "$GITHUB_OUTPUT"
+
+  linux:
+    name: Linux (${{ matrix.stage }})
+    needs: stages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        stage: ${{ fromJSON(needs.stages.outputs.stages) }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: jhbase
+    env:
+      JB_STAGE: ${{ matrix.stage }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          path: jhbase
+          persist-credentials: false
+      - name: Check out the HAL numeric fixture
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: jaszczurtd/JaszczurHAL
+          ref: ${{ env.HAL_FIXTURE_REF }}
+          path: JaszczurHAL
+          sparse-checkout: /tests/fixtures/device_tree/cases.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Install system tools
+        run: |
+          packages=(cmake ninja-build gcc g++ curl git)
+          help=$(./runalltests.sh --help)
+          if [[ "$help" != *--prepare* ]]; then
+            packages+=(make default-jre-headless unzip)
+          fi
+          case "$JB_STAGE" in
+            host|sanitizers|memcheck|clean) packages+=(libssl-dev openssl) ;;
+          esac
+          case "$JB_STAGE" in
+            sanitizers|fuzz|comparison) packages+=(clang-18 libclang-rt-18-dev) ;;
+          esac
+          case "$JB_STAGE" in
+            memcheck) packages+=(valgrind) ;;
+            freestanding) packages+=(gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-dev ripgrep) ;;
+            comparison) packages+=(gcc-arm-none-eabi binutils-arm-none-eabi) ;;
+            analysis) packages+=(make) ;;
+            quality) packages+=(clang-format default-jre-headless unzip) ;;
+          esac
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends "${packages[@]}"
+      - name: Prepare pinned dependencies
+        run: |
+          help=$(./runalltests.sh --help)
+          if [[ "$help" == *--prepare* ]]; then
+            ./runalltests.sh --prepare --stage "$JB_STAGE" -j4
+          else
+            # A push can also contain a commit made before CI was added.
+            ./scripts/ensure_tools.sh -j4
+            if [[ "$JB_STAGE" == comparison ]]; then
+              ./scripts/prepare_comparison.sh
+            fi
+          fi
+      - name: Run the gate stage
+        run: ./runalltests.sh --stage "$JB_STAGE" -j4
+      - name: Upload reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-${{ inputs.commit }}-${{ matrix.stage }}-attempt-${{ github.run_attempt }}
+          include-hidden-files: true
+          if-no-files-found: ignore
+          path: |
+            jhbase/.build/gate/**/ctest.xml
+            jhbase/.build/gate/**/Testing/Temporary/LastTest.log
+            jhbase/.build/gate/fuzz/*/artifacts/*
+            jhbase/.build/gate/comparison/results.csv
+            jhbase/.build/gate/**/object-sizes.txt
+            jhbase/.build/gate/**/linked-probe-size.txt
+            jhbase/.build/gate/*-cpd.txt
+
+  windows:
+    name: MSVC (${{ matrix.architecture }})
+    runs-on: windows-2022
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        architecture: [x64, Win32]
+    defaults:
+      run:
+        working-directory: jhbase
+    env:
+      JB_ARCHITECTURE: ${{ matrix.architecture }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          path: jhbase
+          persist-credentials: false
+      - name: Check out the HAL numeric fixture
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: jaszczurtd/JaszczurHAL
+          ref: ${{ env.HAL_FIXTURE_REF }}
+          path: JaszczurHAL
+          sparse-checkout: /tests/fixtures/device_tree/cases.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Prepare pinned dependencies
+        shell: bash
+        env:
+          # Also support a commit with the earlier Unity bootstrap.
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+          GIT_CONFIG_KEY_1: core.eol
+          GIT_CONFIG_VALUE_1: lf
+        run: bash ./scripts/ensure_tools.sh unity utf8proc unicode-test libarchive zlib curl
+      - name: Run native CTest configurations
+        shell: powershell
+        run: ./runalltests.ps1 -Architecture $env:JB_ARCHITECTURE -Jobs 4
+      - name: Upload reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-${{ inputs.commit }}-${{ matrix.architecture }}-attempt-${{ github.run_attempt }}
+          include-hidden-files: true
+          if-no-files-found: ignore
+          path: |
+            jhbase/.build/msvc-*/ctest.xml
+            jhbase/.build/msvc-*/Testing/Temporary/LastTest.log

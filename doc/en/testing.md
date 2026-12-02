@@ -47,23 +47,22 @@ deep nesting and scratch reuse. They are independent of Python and SDKs.
 Fuzzing also checks token ranges, parent/sibling relations and decoded UTF-8.
 This bounded run is a smoke check, not proof of exhaustive fuzz coverage.
 
-Install the pinned tools and comparison sources once, then run the complete
-Linux gate:
+Prepare the pinned dependencies, then run the complete Linux gate:
 
 ```sh
-./scripts/ensure_tools.sh
-./scripts/prepare_comparison.sh
+./runalltests.sh --prepare -j4
 ./runalltests.sh -j4
 ./runalltests.sh --list-stages
 ./runalltests.sh --stage host -j4
 ```
 
-Both preparation scripts download only pinned, verified content. Tools and
-comparison sources go below `.build`; utf8proc, libarchive, zlib, curl and Unicode
-conformance data use their ignored source and fixture directories. The gate itself downloads
-nothing and stops with the repair command when a dependency is missing or
-modified. See [dependencies](dependencies.md) and [parser selection](parser-choice.md).
-The `comparison` stage accepts `JHBASE_COMPARISON_ROOT` for an explicit cache.
+`--prepare --stage NAME` fetches only the pinned dependencies for that stage.
+The test run verifies the installed dependencies and stops with a repair
+command if one is missing or modified. Tools and comparison sources go below
+`.build`. The managed libraries and Unicode corpus use their ignored source and
+fixture directories. `JHBASE_COMPARISON_ROOT` selects the comparison cache for
+preparation and tests. See [dependencies](dependencies.md) and
+[parser selection](parser-choice.md).
 
 `--commit [REF]` runs that commit's own runner from a detached clean worktree,
 then removes the worktree. It defaults to HEAD and reads the numeric fixture
@@ -95,10 +94,23 @@ status type must stay 32 bits with `-fshort-enums`, without a selector.
 The GNU linker allocation-guard test is Linux-specific.
 
 Cross compilation and static `.su` reports do not establish on-device timing,
-peak runtime stack or linked firmware size; the
-[device measurements](#device-measurements) do. Linux results do not establish
-MSVC/Win32 acceptance. The library currently has no CI jobs. These tests do
-not run production generators.
+peak runtime stack or linked firmware size. Use the
+[device measurements](#device-measurements) for these. Linux results do not
+establish MSVC/Win32 acceptance. These tests do not run production generators.
+
+## GitHub Actions
+
+The workflow tests each commit listed in a branch push, including pushes with
+several commits. For pull requests it tests GitHub's merge commit. The workflow
+can also be run manually. A push beyond GitHub's 256-entry matrix limit fails
+with an explicit error.
+
+Linux runs every stage reported by `runalltests.sh --list-stages` on Ubuntu
+24.04. Windows Server 2022 runs `runalltests.ps1` for MSVC x64 and Win32, both
+with and without Unicode. The jobs use a pinned HAL numeric fixture and require
+no hardware. The **CI passed** check requires success from the whole matrix.
+Test reports and any fuzzer crash inputs are available as workflow artifacts.
+[Workflow](../../.github/workflows/ci.yml)
 
 ## Host file tests
 
@@ -112,6 +124,12 @@ supplies the allocator symbol; production code has no fault-injection switch.
 The Valgrind host executable uses the production allocator without these
 overrides, as do the container examples. The filesystem test supplies its own
 heap allocator to check allocation failures and outstanding allocations.
+
+The runner collects a separate Valgrind report for each PID in the host
+test. The main process retains the full leak check. A child that exits
+before `exec` can retain references to the heap it inherited from the
+parent. The runner omits a child report when its only findings are
+`still reachable`. Other child findings are printed and fail the stage.
 
 Filesystem regressions cover Windows junctions with trailing dots/spaces,
 read-only files, case-only renames and hard links. Linux checks a directory
@@ -202,8 +220,9 @@ compares the installed curl license with the pinned checkout.
 
 ## Commit checks
 
-`./scripts/ensure_tools.sh` sets `core.hooksPath` to the versioned `.githooks`
-directory. To configure it separately, run `git config core.hooksPath .githooks`.
+`./runalltests.sh --prepare` calls `./scripts/ensure_tools.sh` to install tools.
+That script sets `core.hooksPath` to the versioned `.githooks` directory.
+To configure it separately, run `git config core.hooksPath .githooks`.
 The `commit-msg` hook requires a Conventional Commits subject
 (`type(scope): subject`, at most 100 characters).
 
