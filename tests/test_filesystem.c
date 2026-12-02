@@ -63,7 +63,7 @@ static void write_bytes(const char *path, const char *bytes) {
 
 static void assert_kind(const char *path, bool follow, jb_fs_kind_t expected, uint64_t size) {
   jb_fs_info_t info = {0};
-  TEST_ASSERT_EQUAL(HAL_OK, jb_fs_status(path, follow, &info));
+  TEST_ASSERT_EQUAL_MESSAGE(HAL_OK, jb_fs_status(path, follow, &info), path);
   TEST_ASSERT_EQUAL_UINT32(expected, info.kind);
   TEST_ASSERT_EQUAL_UINT64(size, info.size);
 }

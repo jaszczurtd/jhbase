@@ -21,6 +21,18 @@ Pakiet zawierający wyłącznie statusy nie dołącza kodu hosta.
 
 ## Porty szeregowe
 
+`jb_serial_usb_visit` z `jb/serial.h` podaje dostępne porty szeregowe USB
+z VID, PID i numerem seryjnym USB. Na Linuksie zwraca ścieżkę w `/dev`,
+a na Windows nazwę COM. Ciągi UTF-8 są ważne w czasie wywołania callbacku.
+Skopiuj wartości, które chcesz zachować. Gdy numer seryjny jest niedostępny,
+`serial_number` ma wartość `NULL`. Callback może przerwać enumerację,
+zwracając status inny niż `HAL_OK`.
+
+Enumeracja czyta sysfs na Linuksie lub drzewo Plug and Play na Windows
+bez otwierania portu. Jedno urządzenie może udostępniać kilka portów o tej
+samej tożsamości USB. Wynik może się zmienić przy podłączeniu lub odłączeniu
+urządzenia.
+
 Nagłówek `jb/serial.h` udostępnia port w konfiguracji 8N1 bez kontroli
 przepływu. Na Linuksie podaj bezwzględną ścieżkę urządzenia, a na Windows
 nazwę taką jak `COM12`. Linux zakłada blokadę zgodną z pyserial. Windows

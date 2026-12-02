@@ -114,6 +114,16 @@ i nie wymagają sprzętu. Kontrola **CI passed** wymaga zaliczenia całej macier
 Raporty testów i dane wejściowe ewentualnych awarii fuzzerów są w artefaktach
 przebiegu. [Workflow](../../.github/workflows/ci.yml)
 
+## Testy enumeracji portów szeregowych USB
+
+`test_serial` na Linuksie tworzy tymczasowe drzewo sysfs i sprawdza metadane
+CDC i mostka USB-UART, numery seryjne ze spacjami, brakujące wpisy oraz
+zgodność numeru urządzenia z węzłem w `/dev`. Na Windows sprawdza
+identyfikatory Plug and Play złożonych urządzeń USB i portów FTDI oraz odczyt
+`AttachedTo` dla modemów. Test zainstalowanego pakietu linkuje publiczną
+funkcję z C i C++. Do próby na sprzęcie porównaj nazwę portu, VID, PID i numer
+seryjny z wpisami USB zwracanymi przez `serial.tools.list_ports.comports()`.
+
 ## Testy plików hosta
 
 Z `JHBASE_HOST=ON` buildy natywne, sanitizery i Windows sprawdzają też API plików

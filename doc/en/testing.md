@@ -112,6 +112,16 @@ no hardware. The **CI passed** check requires success from the whole matrix.
 Test reports and any fuzzer crash inputs are available as workflow artifacts.
 [Workflow](../../.github/workflows/ci.yml)
 
+## USB serial enumeration tests
+
+`test_serial` uses a temporary sysfs tree on Linux to check CDC and USB UART
+metadata, serial numbers with spaces, missing entries, and whether the device
+number matches the node in `/dev`. On Windows it checks Plug and Play IDs for
+composite USB and FTDI ports and the `AttachedTo` fallback for modems. The
+installed package test links the public function from C and C++. For a hardware
+check, compare the native port name, VID, PID and serial number with the USB
+entries from `serial.tools.list_ports.comports()`.
+
 ## Host file tests
 
 With `JHBASE_HOST=ON`, native, sanitizer and Windows builds also exercise the

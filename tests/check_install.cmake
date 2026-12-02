@@ -184,7 +184,7 @@ function(consumer name prefix library)
       string(APPEND code "#include <jb/unicode.h>\n")
     endif()
     if(JB_HOST)
-      string(APPEND code "#include <jb/file.h>\n#include <jb/process.h>\n#include <jb/json_tree.h>\n#include <jb/filesystem.h>\n")
+      string(APPEND code "#include <jb/file.h>\n#include <jb/process.h>\n#include <jb/json_tree.h>\n#include <jb/filesystem.h>\n#include <jb/serial.h>\n")
     endif()
     if(JB_ARCHIVE)
       string(APPEND code "#include <jb/archive.h>\n")
@@ -226,7 +226,8 @@ function(consumer name prefix library)
         "#ifdef _WIN32\n  const char *lock_path = \"C:/jb-cancel-probe\";\n#else\n  const char *lock_path = \"/jb-cancel-probe\";\n#endif\n"
         "  if (jb_file_lock_acquire(lock_path, 0, cancel, 0, &lock) != HAL_ECANCELED) return 7;\n"
         "  jb_process_result_t process;\n"
-        "  if (jb_process_run(0, &process) != HAL_EINVAL || process.started) return 5;\n")
+        "  if (jb_process_run(0, &process) != HAL_EINVAL || process.started) return 5;\n"
+        "  if (jb_serial_usb_visit(0, 0) != HAL_EINVAL) return 15;\n")
     endif()
     string(APPEND code "  size_t bad = 0;\n"
       "  if (status == HAL_OK) status = jb_utf8_validate(text, 2u, &bad);\n")

@@ -78,7 +78,7 @@ jobs:
           case "$JB_STAGE" in
             memcheck) packages+=(valgrind) ;;
             freestanding) packages+=(gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-dev ripgrep) ;;
-            comparison) packages+=(gcc-arm-none-eabi binutils-arm-none-eabi) ;;
+            comparison) packages+=(gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi) ;;
             analysis) packages+=(make) ;;
             quality) packages+=(clang-format default-jre-headless unzip) ;;
           esac
