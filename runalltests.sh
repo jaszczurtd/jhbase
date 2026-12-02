@@ -140,7 +140,7 @@ sanitizers() {
 memcheck() {
   configure "${JB_GATE}/memcheck" -DJHBASE_LTO=ON -DJHBASE_UNICODE=ON
   for jb_test in test_utf8 test_json test_numbers test_writer test_containers test_map test_endian \
-      test_sha256 test_cxx test_float_format test_allocation \
+      test_sha256 test_cxx test_float_format test_allocation test_serial \
       test_literal_probe_c test_literal_probe_cpp example_json_numbers_c \
       example_json_numbers_cpp example_json_writer_c example_json_writer_cpp \
       example_containers_c example_containers_cpp \

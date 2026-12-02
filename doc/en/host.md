@@ -1,4 +1,4 @@
-# Host files, processes and JSON configuration
+# Host files, processes, serial ports and JSON configuration
 
 The `jb/file.h` API reads files, resolves UTF-8 paths and publishes complete
 output files on Linux and Windows. Enable `JHBASE_HOST=ON` and link `jb::host`.
@@ -18,6 +18,22 @@ ctest --test-dir .build/host --output-on-failure
 Install normally with `cmake --install`. The exported package provides
 `jb::host` when built with this option; a C application also needs the C++ linker
 and runtime. The status-only package carries no host code.
+
+## Serial ports
+
+Use `jb/serial.h` to open an 8N1 port with flow control disabled. Pass an
+absolute device path on Linux or a COM name such as `COM12` on Windows.
+Linux takes an advisory lock compatible with pyserial. Windows opens the
+port without sharing. The device and driver determine which baud rates and
+modem controls are available. Call `jb_serial_set_lines` if you need specific
+DTR and RTS states.
+
+`jb_serial_read` and `jb_serial_write` return a status and place the number of
+bytes transferred in `count`. A successful call can transfer fewer bytes than
+requested. A read with a zero timeout returns `HAL_EAGAIN` when no data is
+ready. A nonempty write requires a positive timeout. An empty write succeeds
+with a zero count, including with a zero timeout. Serialize calls on each
+handle and release it with `jb_serial_close`.
 
 ## Reading and paths
 

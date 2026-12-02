@@ -1,4 +1,4 @@
-# Pliki, procesy i konfiguracja JSON na hoście
+# Pliki, procesy, porty szeregowe i konfiguracja JSON na hoście
 
 API `jb/file.h` odczytuje pliki, wyznacza ścieżki UTF-8 i zapisuje całe pliki
 wynikowe na Linuksie oraz Windows. Włącz `JHBASE_HOST=ON` i linkuj `jb::host`.
@@ -18,6 +18,23 @@ ctest --test-dir .build/host --output-on-failure
 Instalację wykonuje `cmake --install`. Pakiet eksportuje `jb::host`, gdy był
 budowany z tą opcją. Aplikacja w C potrzebuje także linkera i runtime C++.
 Pakiet zawierający wyłącznie statusy nie dołącza kodu hosta.
+
+## Porty szeregowe
+
+Nagłówek `jb/serial.h` udostępnia port w konfiguracji 8N1 bez kontroli
+przepływu. Na Linuksie podaj bezwzględną ścieżkę urządzenia, a na Windows
+nazwę taką jak `COM12`. Linux zakłada blokadę zgodną z pyserial. Windows
+otwiera port na wyłączność. Dostępne prędkości i sterowanie liniami zależą
+od urządzenia i drivera. Ustaw DTR i RTS przez `jb_serial_set_lines`, jeśli
+potrzebujesz określonego stanu.
+
+`jb_serial_read` i `jb_serial_write` zwracają status i zapisują liczbę
+przesłanych bajtów w `count`. Udana operacja może przesłać mniej bajtów niż
+żądano. Odczyt z timeoutem równym zero zwraca `HAL_EAGAIN`, gdy nie ma
+gotowych danych. Zapis niepustego bufora wymaga dodatniego timeoutu. Zapis
+pustego bufora kończy się powodzeniem i daje `count` równe zero także przy
+zerowym timeoucie. Wykonuj operacje na jednym uchwycie po kolei i zwolnij go
+przez `jb_serial_close`.
 
 ## Odczyt i ścieżki
 
