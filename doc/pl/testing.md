@@ -114,15 +114,20 @@ i nie wymagają sprzętu. Kontrola **CI passed** wymaga zaliczenia całej macier
 Raporty testów i dane wejściowe ewentualnych awarii fuzzerów są w artefaktach
 przebiegu. [Workflow](../../.github/workflows/ci.yml)
 
-## Testy enumeracji portów szeregowych USB
+## Testy enumeracji portów szeregowych
 
-`test_serial` na Linuksie tworzy tymczasowe drzewo sysfs i sprawdza metadane
-CDC i mostka USB-UART, numery seryjne ze spacjami, brakujące wpisy oraz
-zgodność numeru urządzenia z węzłem w `/dev`. Na Windows sprawdza
-identyfikatory Plug and Play złożonych urządzeń USB i portów FTDI oraz odczyt
-`AttachedTo` dla modemów. Test zainstalowanego pakietu linkuje publiczną
-funkcję z C i C++. Do próby na sprzęcie porównaj nazwę portu, VID, PID i numer
-seryjny z wpisami USB zwracanymi przez `serial.tools.list_ports.comports()`.
+Na Linuksie `test_serial` buduje tymczasowy katalog `/dev` i drzewo sysfs.
+Sprawdza porty CDC, mostki USB-UART, porty PNP i AMBA, ukrywanie portów
+platformowych, dowiązania w `/dev`, regułę położenia dla urządzeń z kilkoma
+interfejsami, sposób, w jaki pyserial czyta pierwszą linię i usuwa białe
+znaki, oraz porty, dla których pyserial zgłasza wyjątek. Osobny przypadek
+porównuje rozwiązywanie ścieżek z `os.path.realpath` z Pythona, także dla
+wiszących i zapętlonych dowiązań. Na każdym hoście test sprawdza też parsery
+identyfikatorów urządzeń i ścieżek położenia z Windows, szukanie numeru
+seryjnego USB u rodzica oraz ciągi `usb_info` i `usb_description`. Test
+zainstalowanego pakietu linkuje publiczną funkcję z C i C++. Przy próbie
+sprzętowej porównaj każde pole każdego portu z
+`serial.tools.list_ports.comports()`.
 
 ## Testy plików hosta
 

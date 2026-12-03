@@ -21,16 +21,25 @@ and runtime. The status-only package carries no host code.
 
 ## Serial ports
 
-`jb_serial_usb_visit` in `jb/serial.h` reports present USB serial ports
-and their VID, PID and USB serial number. The device name is a `/dev` path on
-Linux and a COM name on Windows. The callback receives borrowed UTF-8 strings.
-Copy any values you need after it returns. A device without a usable serial
-number has `serial_number == NULL`. The callback can stop enumeration by
-returning a status other than `HAL_OK`.
+`jb_serial_visit` in `jb/serial.h` lists the serial ports that pyserial 3.5
+`serial.tools.list_ports.comports()` lists, with the same values. A record
+holds the device name, description, hardware ID, USB VID and PID, serial
+number, location, manufacturer, product and interface string. A field that
+pyserial reports as `None` is `NULL`. The device name is a `/dev` path on
+Linux and the PortName of the device on Windows. Windows reports no product
+or interface string; `bus_description` holds the description the USB bus
+reports for the device, which is its product string.
+
+The callback receives borrowed UTF-8 strings. Copy any values you need after
+it returns. The callback can stop enumeration by returning a status other
+than `HAL_OK`.
 
 Enumeration reads Linux sysfs or the Windows Plug and Play device tree
-without opening a port. A device can expose several ports that share the same
-USB identity. The result can change when devices are connected or removed.
+without opening a port. Where pyserial raises an exception for the whole
+list, `jb_serial_visit` skips the affected port or treats the invalid text as
+missing; `jb/serial.h` lists these cases. A device can expose several ports
+that share the same USB identity. The result can change when devices are
+connected or removed.
 
 Use `jb/serial.h` to open an 8N1 port with flow control disabled. Pass an
 absolute device path on Linux or a COM name such as `COM12` on Windows.

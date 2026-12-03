@@ -21,17 +21,25 @@ Pakiet zawierający wyłącznie statusy nie dołącza kodu hosta.
 
 ## Porty szeregowe
 
-`jb_serial_usb_visit` z `jb/serial.h` podaje dostępne porty szeregowe USB
-z VID, PID i numerem seryjnym USB. Na Linuksie zwraca ścieżkę w `/dev`,
-a na Windows nazwę COM. Ciągi UTF-8 są ważne w czasie wywołania callbacku.
-Skopiuj wartości, które chcesz zachować. Gdy numer seryjny jest niedostępny,
-`serial_number` ma wartość `NULL`. Callback może przerwać enumerację,
-zwracając status inny niż `HAL_OK`.
+`jb_serial_visit` z `jb/serial.h` podaje te same porty szeregowe i te same
+wartości co `serial.tools.list_ports.comports()` z pyserial 3.5. Rekord
+zawiera nazwę urządzenia, opis, identyfikator sprzętu, VID i PID USB, numer
+seryjny, położenie, producenta, produkt i opis interfejsu. Pole, dla którego
+pyserial podaje `None`, ma wartość `NULL`. Na Linuksie nazwa urządzenia jest
+ścieżką w `/dev`, a na Windows wartością PortName urządzenia. Windows nie
+podaje produktu ani opisu interfejsu; `bus_description` zawiera opis, który
+magistrala USB zgłasza dla urządzenia, czyli nazwę produktu.
+
+Ciągi UTF-8 są ważne w czasie wywołania callbacku. Skopiuj wartości, które
+chcesz zachować. Callback może przerwać enumerację, zwracając status inny niż
+`HAL_OK`.
 
 Enumeracja czyta sysfs na Linuksie lub drzewo Plug and Play na Windows
-bez otwierania portu. Jedno urządzenie może udostępniać kilka portów o tej
-samej tożsamości USB. Wynik może się zmienić przy podłączeniu lub odłączeniu
-urządzenia.
+bez otwierania portu. Gdy pyserial zgłasza wyjątek dla całej listy,
+`jb_serial_visit` pomija dany port albo traktuje niepoprawny tekst jako
+brakujący; przypadki opisuje `jb/serial.h`. Jedno urządzenie może udostępniać
+kilka portów o tej samej tożsamości USB. Wynik może się zmienić przy
+podłączeniu lub odłączeniu urządzenia.
 
 Nagłówek `jb/serial.h` udostępnia port w konfiguracji 8N1 bez kontroli
 przepływu. Na Linuksie podaj bezwzględną ścieżkę urządzenia, a na Windows

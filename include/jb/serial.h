@@ -2,10 +2,11 @@
 #define JB_SERIAL_H
 
 /** @file serial.h
- * Host serial I/O and USB serial enumeration for Linux and Windows.
+ * Host serial I/O and serial port enumeration for Linux and Windows.
  * Enable JHBASE_HOST and link jb::host.
  */
 #include "jb/status.h"
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -16,27 +17,57 @@ extern "C" {
 /** An owned serial port. Serialize all operations on the same handle. */
 typedef struct jb_serial jb_serial_t;
 
-/** Identity reported by the OS for a USB serial port. */
-typedef struct jb_serial_usb_port {
-  const char *device;        /**< UTF-8 device path or COM name, accepted by jb_serial_open. */
-  const char *serial_number; /**< UTF-8 USB serial number, or NULL when unavailable. */
-  uint16_t vid;              /**< USB vendor ID. */
-  uint16_t pid;              /**< USB product ID. */
-} jb_serial_usb_port_t;
+/** One serial port with the fields of pyserial 3.5
+ * `serial.tools.list_ports.comports()`. Each string is UTF-8 and holds the
+ * value pyserial reports for the same port, or is NULL where pyserial reports
+ * None. */
+typedef struct jb_serial_port_info {
+  /** `/dev` path on Linux or the PortName of the device on Windows, which is
+   * empty when the device has none. */
+  const char *device;
+  const char *description; /**< Short name of the port, `n/a` when unknown. */
+  /** Hardware summary, `n/a` when unknown. NULL for a Linux PNP port without
+   * an `id` attribute. */
+  const char *hwid;
+  const char *serial_number; /**< USB serial number; it can be empty. */
+  const char *location;      /**< USB location, such as `3-2.1:1.0`. */
+  const char *manufacturer;  /**< USB manufacturer string, Windows SPDRP_MFG. */
+  const char *product;       /**< USB product string; NULL on Windows. */
+  const char *interface;     /**< USB interface string; NULL on Windows. */
+  /** Windows only: bus-reported description of the USB device whose VID, PID
+   * and serial number the port reports. It is the USB product string, which
+   * the port itself does not carry on Windows. NULL elsewhere and when empty. */
+  const char *bus_description;
+  uint16_t vid; /**< USB vendor ID, valid when has_vid. */
+  uint16_t pid; /**< USB product ID, valid when has_pid. */
+  bool has_vid; /**< pyserial reports a vendor ID. */
+  bool has_pid; /**< pyserial reports a product ID. */
+} jb_serial_port_info_t;
 
 /** Receive one port. The record and strings are valid only during the call.
  * Return HAL_OK to continue or another status to stop. A callback must not
  * throw across the C API. */
-typedef hal_status_t (*jb_serial_usb_port_fn)(void *context, const jb_serial_usb_port_t *port);
+typedef hal_status_t (*jb_serial_port_fn)(void *context, const jb_serial_port_info_t *port);
 
-/** Visit present USB serial ports in unspecified order, without opening them.
- * A device with several serial interfaces can yield several ports with the
- * same VID, PID and serial number. Devices may appear or disappear during a call.
+/** Visit the serial ports pyserial 3.5 `comports()` lists, in unspecified
+ * order, without opening them. Linux lists the /dev entries named ttyS*,
+ * ttyUSB*, ttyXRUSB*, ttyACM*, ttyAMA*, rfcomm* and ttyAP* whose sysfs device
+ * is not a platform device. Windows lists the Ports and Modem class devices
+ * without an LPT PortName. A device with several serial interfaces can yield
+ * several ports with the same VID, PID and serial number. Devices may appear
+ * or disappear during a call.
+ *
+ * Where pyserial raises an exception for the whole list, Linux skips only the
+ * port: a USB port whose bNumInterfaces, idVendor or idProduct cannot be read,
+ * or whose ID is not a hexadecimal number from 0 through 0xFFFF, and a /dev
+ * link to a PNP port without an `id` attribute. Text that is not valid UTF-8
+ * on Linux or UTF-16 on Windows counts as missing, and a device name that is
+ * not valid skips the port.
  * @param visit Required callback.
  * @param context Passed unchanged to visit. May be NULL.
  * @return HAL_OK even if no port is present, HAL_EINVAL for a NULL callback,
  * the first non-HAL_OK callback status, or a system error. */
-hal_status_t jb_serial_usb_visit(jb_serial_usb_port_fn visit, void *context);
+hal_status_t jb_serial_visit(jb_serial_port_fn visit, void *context);
 
 /** Open an 8N1 port with flow control disabled. Use an absolute device path
  * on Linux or a COM name on Windows. Linux uses an advisory exclusive lock

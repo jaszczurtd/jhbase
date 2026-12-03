@@ -112,15 +112,19 @@ no hardware. The **CI passed** check requires success from the whole matrix.
 Test reports and any fuzzer crash inputs are available as workflow artifacts.
 [Workflow](../../.github/workflows/ci.yml)
 
-## USB serial enumeration tests
+## Serial port enumeration tests
 
-`test_serial` uses a temporary sysfs tree on Linux to check CDC and USB UART
-metadata, serial numbers with spaces, missing entries, and whether the device
-number matches the node in `/dev`. On Windows it checks Plug and Play IDs for
-composite USB and FTDI ports and the `AttachedTo` fallback for modems. The
-installed package test links the public function from C and C++. For a hardware
-check, compare the native port name, VID, PID and serial number with the USB
-entries from `serial.tools.list_ports.comports()`.
+`test_serial` builds a temporary `/dev` directory and sysfs tree on Linux.
+It checks CDC, USB UART, PNP and AMBA ports, the hidden platform ports, links
+in `/dev`, the location rule for devices with several interfaces, the
+first-line and whitespace rules of pyserial and the ports for which pyserial
+raises an exception. A separate case compares the path resolution with
+Python's `os.path.realpath`, including dangling links and loops. On every host
+the test also checks the parsers of Windows device instance IDs and location
+paths, the parent search for the USB serial number and the `usb_info` and
+`usb_description` strings. The installed package test links the public
+function from C and C++. For a hardware check, compare every field of each
+port with `serial.tools.list_ports.comports()`.
 
 ## Host file tests
 
