@@ -185,14 +185,24 @@ błędzie. Normalizacja ustawia poprawne wyjścia na NULL/zero; błąd unieważn
 wynik i może pozostawić zmieniony scratch. NFC zachowuje wielkość liter
 i znaki, które zmieniłaby dopiero normalizacja zgodnościowa.
 
-`jb_unicode_properties(scalar, &properties)` zwraca `printable` i `whitespace`
-według przypiętych kategorii i klas kierunku pisma. Reguły odpowiadają
-`isprintable()` i `isspace()` Pythona dla tych danych: spacja ASCII jest
+`jb_unicode_properties(scalar, &properties)` zwraca `printable`, `whitespace`
+i `alphanumeric` według przypiętych kategorii i klas kierunku pisma. Reguły
+odpowiadają `isprintable()`, `isspace()` i `isalnum()` Pythona dla tych danych.
+`alphanumeric` obejmuje kategorie liter i liczb. Dla drukowalności: spacja ASCII jest
 drukowalna, pozostałe separatory, znaki sterujące, nieprzypisane i prywatnego
 użytku nie są. Błędny znak lub brak wyniku daje `HAL_EINVAL` bez zmiany
 wyniku. Nowsze dane Unicode mogą zmienić ocenę wcześniej nieprzypisanych
 znaków. Piny, licencje i koszt tabel opisuje dokument o
 [zależnościach](dependencies.md#opcjonalne-unicode).
+
+`jb_unicode_lower(scalar, out, &count)` i `jb_unicode_casefold(scalar, out,
+&count)` zapisują najwyżej `JB_UNICODE_CASE_MAX` znaków. Mapują jeden znak
+tak jak `str.lower()` i `str.casefold()` Pythona napis jednoznakowy: małe
+litery według mapowania prostego, z wyjątkiem U+0130, które daje U+0069
+U+0307; składanie wielkości liter według pełnego mapowania, dającego do trzech
+znaków, np. `ffi` dla U+FB03. Żadna z funkcji nie normalizuje wyniku, a reguła
+Final_Sigma, zależna od otaczającego tekstu, nie ma zastosowania. Błędny znak
+lub brak argumentu daje `HAL_EINVAL` bez zmiany wyników.
 
 ## Parsowanie
 

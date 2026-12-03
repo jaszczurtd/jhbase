@@ -9,8 +9,12 @@ static const unsigned int nfc_options = UTF8PROC_STABLE | UTF8PROC_COMPOSE;
 
 const char *jb_unicode_version(void) { return utf8proc_unicode_version(); }
 
+static bool valid_scalar(uint32_t scalar) {
+  return scalar <= 0x10ffff && (scalar < 0xd800 || scalar > 0xdfff);
+}
+
 hal_status_t jb_unicode_properties(uint32_t scalar, jb_unicode_properties_t *out) {
-  if (out == NULL || scalar > 0x10ffff || (scalar >= 0xd800 && scalar <= 0xdfff)) {
+  if (out == NULL || !valid_scalar(scalar)) {
     return HAL_EINVAL;
   }
   const utf8proc_property_t *p = utf8proc_get_property((int32_t)scalar);
@@ -18,8 +22,46 @@ hal_status_t jb_unicode_properties(uint32_t scalar, jb_unicode_properties_t *out
       scalar == 0x20 ||
           (p->category >= UTF8PROC_CATEGORY_LU && p->category <= UTF8PROC_CATEGORY_SO),
       p->category == UTF8PROC_CATEGORY_ZS || p->bidi_class == UTF8PROC_BIDI_CLASS_WS ||
-          p->bidi_class == UTF8PROC_BIDI_CLASS_B || p->bidi_class == UTF8PROC_BIDI_CLASS_S};
+          p->bidi_class == UTF8PROC_BIDI_CLASS_B || p->bidi_class == UTF8PROC_BIDI_CLASS_S,
+      (p->category >= UTF8PROC_CATEGORY_LU && p->category <= UTF8PROC_CATEGORY_LO) ||
+          (p->category >= UTF8PROC_CATEGORY_ND && p->category <= UTF8PROC_CATEGORY_NO)};
   *out = result;
+  return HAL_OK;
+}
+
+hal_status_t jb_unicode_lower(uint32_t scalar, uint32_t out[JB_UNICODE_CASE_MAX], size_t *count) {
+  if (out == NULL || count == NULL || !valid_scalar(scalar)) {
+    return HAL_EINVAL;
+  }
+  /* SpecialCasing.txt: the only unconditional lowercase longer than one scalar. */
+  if (scalar == 0x130) {
+    out[0] = 0x69;
+    out[1] = 0x307;
+    *count = 2;
+    return HAL_OK;
+  }
+  out[0] = (uint32_t)utf8proc_tolower((utf8proc_int32_t)scalar);
+  *count = 1;
+  return HAL_OK;
+}
+
+hal_status_t jb_unicode_casefold(uint32_t scalar, uint32_t out[JB_UNICODE_CASE_MAX],
+                                 size_t *count) {
+  if (out == NULL || count == NULL || !valid_scalar(scalar)) {
+    return HAL_EINVAL;
+  }
+  utf8proc_int32_t folded[JB_UNICODE_CASE_MAX];
+  utf8proc_int32_t boundary = 0;
+  /* Without COMPOSE or DECOMPOSE upstream writes only the folding. */
+  const utf8proc_ssize_t written = utf8proc_decompose_char(
+      (utf8proc_int32_t)scalar, folded, JB_UNICODE_CASE_MAX, UTF8PROC_CASEFOLD, &boundary);
+  if (written < 1 || written > JB_UNICODE_CASE_MAX) {
+    return HAL_EINTERNAL;
+  }
+  for (utf8proc_ssize_t i = 0; i < written; ++i) {
+    out[i] = (uint32_t)folded[i];
+  }
+  *count = (size_t)written;
   return HAL_OK;
 }
 

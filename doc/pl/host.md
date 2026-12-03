@@ -46,7 +46,10 @@ przepływu. Na Linuksie podaj bezwzględną ścieżkę urządzenia, a na Windows
 nazwę taką jak `COM12`. Linux zakłada blokadę zgodną z pyserial. Windows
 otwiera port na wyłączność. Dostępne prędkości i sterowanie liniami zależą
 od urządzenia i drivera. Ustaw DTR i RTS przez `jb_serial_set_lines`, jeśli
-potrzebujesz określonego stanu.
+potrzebujesz określonego stanu. Na Linuksie ostatnie zamknięcie portu zwykle
+opuszcza obie linie (flaga HUPCL). Po `jb_serial_set_hangup(port, false)`
+linie zachowują ustawiony stan także po `jb_serial_close`. Windows nie ma
+takiego ustawienia i zwraca `HAL_EUNSUPPORTED`.
 
 `jb_serial_read` i `jb_serial_write` zwracają status i zapisują liczbę
 przesłanych bajtów w `count`. Udana operacja może przesłać mniej bajtów niż

@@ -46,7 +46,10 @@ absolute device path on Linux or a COM name such as `COM12` on Windows.
 Linux takes an advisory lock compatible with pyserial. Windows opens the
 port without sharing. The device and driver determine which baud rates and
 modem controls are available. Call `jb_serial_set_lines` if you need specific
-DTR and RTS states.
+DTR and RTS states. On Linux the last close of a port usually lowers both
+lines (the HUPCL flag); `jb_serial_set_hangup(port, false)` keeps them as set
+after `jb_serial_close`. Windows has no such setting and returns
+`HAL_EUNSUPPORTED`.
 
 `jb_serial_read` and `jb_serial_write` return a status and place the number of
 bytes transferred in `count`. A successful call can transfer fewer bytes than

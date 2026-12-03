@@ -839,7 +839,10 @@ hal_status_t jb_fs_equivalent(const char *left, const char *right, bool *equival
   return fs_equivalent(left, right, true, equivalent, NULL);
 }
 
-hal_status_t jb_fs_list(const char *path, jb_fs_entry_fn entry, void *context) {
+/* jb_fs_list; skip_invalid passes over an entry whose name has no UTF-8
+ * form instead of returning HAL_EPROTO for it. */
+static hal_status_t fs_list(const char *path, bool skip_invalid, jb_fs_entry_fn entry,
+                            void *context) {
   if (entry == NULL)
     return HAL_EINVAL;
   hal_status_t status = fs_text(path);
@@ -877,6 +880,8 @@ hal_status_t jb_fs_list(const char *path, jb_fs_entry_fn entry, void *context) {
         const jb_fs_info_t info =
             fs_windows_info(found.dwFileAttributes, found.nFileSizeHigh, found.nFileSizeLow, true);
         status = entry(context, name, &info);
+      } else if (status == HAL_EPROTO && skip_invalid) {
+        status = HAL_OK;
       }
       fs_release(name);
       if (status != HAL_OK)
@@ -906,10 +911,18 @@ hal_status_t jb_fs_list(const char *path, jb_fs_entry_fn entry, void *context) {
     if (strcmp(found->d_name, ".") == 0 || strcmp(found->d_name, "..") == 0)
       continue;
     status = fs_text(found->d_name);
+    if (status == HAL_EPROTO && skip_invalid) {
+      status = HAL_OK;
+      continue;
+    }
     struct stat metadata;
     if (status == HAL_OK &&
-        fstatat(dirfd(directory), found->d_name, &metadata, AT_SYMLINK_NOFOLLOW) != 0)
+        fstatat(dirfd(directory), found->d_name, &metadata, AT_SYMLINK_NOFOLLOW) != 0) {
+      /* An entry removed after readdir() read it is no longer listed. */
+      if (errno == ENOENT)
+        continue;
       status = fs_error(errno);
+    }
     if (status == HAL_OK) {
       const jb_fs_info_t info = fs_posix_info(&metadata);
       status = entry(context, found->d_name, &info);
@@ -921,6 +934,14 @@ hal_status_t jb_fs_list(const char *path, jb_fs_entry_fn entry, void *context) {
     status = fs_error(errno);
 #endif
   return status;
+}
+
+hal_status_t jb_fs_list(const char *path, jb_fs_entry_fn entry, void *context) {
+  return fs_list(path, false, entry, context);
+}
+
+hal_status_t jb_fs_list_utf8(const char *path, jb_fs_entry_fn entry, void *context) {
+  return fs_list(path, true, entry, context);
 }
 
 static hal_status_t fs_mkdir_one(const char *path) {

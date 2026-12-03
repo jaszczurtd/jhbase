@@ -284,6 +284,45 @@ static hal_status_t collect_entry(void *context, const char *name, const jb_fs_i
   return counts->stop;
 }
 
+typedef struct {
+  const char *directory;
+  size_t calls;
+} removal_t;
+
+/* The first entry removes the others, which readdir() may still report from
+ * the entries it has read ahead. */
+static hal_status_t remove_other_entries(void *context, const char *name,
+                                         const jb_fs_info_t *info) {
+  (void)info;
+  removal_t *removal = context;
+  static const char *const names[] = {"a", "b", "c"};
+  for (size_t i = 0; removal->calls == 0 && i < COUNTOF(names); ++i) {
+    char path[4096];
+    (void)snprintf(path, sizeof path, "%s/%s", removal->directory, names[i]);
+    if (strcmp(name, names[i]) != 0 && jb_fs_remove(path, false) != HAL_OK)
+      return HAL_EIO;
+  }
+  ++removal->calls;
+  return HAL_OK;
+}
+
+static void test_directory_listing_skips_removed_entries(void) {
+  const char *directory = test_path(0, "removal");
+  TEST_ASSERT_EQUAL(HAL_OK, jb_fs_mkdir(directory, false));
+  write_bytes(test_path(1, "removal/a"), "a");
+  write_bytes(test_path(1, "removal/b"), "b");
+  write_bytes(test_path(1, "removal/c"), "c");
+  removal_t removal = {directory, 0};
+  TEST_ASSERT_EQUAL(HAL_OK, jb_fs_list(directory, remove_other_entries, &removal));
+#ifdef _WIN32
+  /* FindNextFileW reports metadata it has read ahead. */
+  TEST_ASSERT_TRUE(removal.calls >= 1 && removal.calls <= 3);
+#else
+  TEST_ASSERT_EQUAL_size_t(1, removal.calls);
+#endif
+  TEST_ASSERT_EQUAL(HAL_OK, jb_fs_remove(directory, true));
+}
+
 static void test_directory_listing_unicode_and_callback_error(void) {
   const char *directory = test_path(0, "listing");
   TEST_ASSERT_EQUAL(HAL_OK, jb_fs_mkdir(test_path(1, "listing/nested/deep"), true));
@@ -442,6 +481,46 @@ static void test_windows_remove_aliases_and_extended_root_metadata(void) {
   assert_kind(payload, true, JB_FS_REGULAR, 4);
 }
 #endif
+
+static void test_directory_listing_utf8_skips_invalid_names(void) {
+  const char *directory = test_path(0, "invalid-names");
+  TEST_ASSERT_EQUAL(HAL_OK, jb_fs_mkdir(directory, false));
+  const char *valid = test_path(1, "invalid-names/\xc5\xbc\xf0\x9f\xa6\x8e.txt");
+  write_bytes(valid, "abc");
+#ifdef _WIN32
+  /* NTFS keeps a name with an unpaired surrogate, which has no UTF-8 form. */
+  static const wchar_t suffix[] = {L'\\', L'b', L'a', L'd', 0xD800, 0};
+  wchar_t invalid[8192];
+  const wchar_t *wide = wide_path(1, directory);
+  const size_t length = wcslen(wide);
+  TEST_ASSERT_LESS_THAN(COUNTOF(invalid) - COUNTOF(suffix), length);
+  memcpy(invalid, wide, length * sizeof(wchar_t));
+  memcpy(invalid + length, suffix, sizeof(suffix));
+  HANDLE file =
+      CreateFileW(invalid, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+  TEST_ASSERT_TRUE(file != INVALID_HANDLE_VALUE);
+  TEST_ASSERT_TRUE(CloseHandle(file));
+#else
+  const int written = snprintf(output, sizeof(output), "%s/invalid\xff", directory);
+  TEST_ASSERT_TRUE(written > 0 && (size_t)written < sizeof(output));
+  write_bytes(output, "x");
+#endif
+  entry_counts_t counts = {0, 0, 0, 0, false, HAL_OK};
+  TEST_ASSERT_EQUAL(HAL_EPROTO, jb_fs_list(directory, collect_entry, &counts));
+  counts = (entry_counts_t){0, 0, 0, 0, false, HAL_OK};
+  TEST_ASSERT_EQUAL(HAL_OK, jb_fs_list_utf8(directory, collect_entry, &counts));
+  TEST_ASSERT_EQUAL_size_t(1, counts.calls);
+  TEST_ASSERT_EQUAL_size_t(1, counts.files);
+  TEST_ASSERT_TRUE(counts.unicode);
+  counts = (entry_counts_t){0, 0, 0, 0, false, HAL_ECANCELED};
+  TEST_ASSERT_EQUAL(HAL_ECANCELED, jb_fs_list_utf8(directory, collect_entry, &counts));
+  TEST_ASSERT_EQUAL(HAL_ETYPE, jb_fs_list_utf8(valid, collect_entry, &counts));
+  TEST_ASSERT_EQUAL(HAL_EINVAL, jb_fs_list_utf8(directory, NULL, &counts));
+#ifdef _WIN32
+  TEST_ASSERT_TRUE(DeleteFileW(invalid));
+#endif
+  TEST_ASSERT_EQUAL(HAL_OK, jb_fs_remove(directory, true));
+}
 
 #ifndef _WIN32
 static void test_non_utf8_directory_entry_is_reported(void) {
@@ -672,6 +751,8 @@ int main(int argc, char **argv) {
   RUN_TEST(test_buffers_and_invalid_inputs_are_transactional);
   RUN_TEST(test_allocation_failure_preserves_outputs_and_releases_owners);
   RUN_TEST(test_directory_listing_unicode_and_callback_error);
+  RUN_TEST(test_directory_listing_skips_removed_entries);
+  RUN_TEST(test_directory_listing_utf8_skips_invalid_names);
   RUN_TEST(test_identity_canonical_and_rename);
   RUN_TEST(test_link_status_and_removal_do_not_follow_targets);
   RUN_TEST(test_regular_file_trailing_separator_and_path_overflow);

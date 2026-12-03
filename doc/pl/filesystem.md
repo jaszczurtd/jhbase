@@ -45,7 +45,11 @@ daje `HAL_EINVAL`.
 czy odczyt podąża za końcowym dowiązaniem. `jb_fs_list` przekazuje bezpośrednie
 wpisy poza `.` i `..` w nieustalonej kolejności natywnej. Callback pożycza
 nazwę i metadane tylko na czas wywołania; jego błąd przerywa listowanie.
-Metadane nie podążają za końcowym dowiązaniem.
+Metadane nie podążają za końcowym dowiązaniem. Wpis usunięty między odczytem
+katalogu a odczytem jego metadanych jest pomijany. Nazwa bez postaci UTF-8
+(bajty POSIX, które nie są UTF-8, nazwa Windows z niesparowanym surogatem)
+kończy listowanie błędem `HAL_EPROTO`. `jb_fs_list_utf8` pomija taki wpis,
+np. w `/dev`, gdzie każdy może dodać nazwę.
 Przy `follow_symlinks=false` odczyt statusu pomija także końcowe separatory,
 żeby zbadać samo dowiązanie.
 

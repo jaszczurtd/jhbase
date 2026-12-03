@@ -177,14 +177,25 @@ failure. Measurement preserves its result on error. Normalization resets
 valid outputs to NULL/zero; errors invalidate the result and may leave
 scratch changed. NFC preserves case and compatibility-only characters.
 
-`jb_unicode_properties(scalar, &properties)` returns `printable` and
-`whitespace`, using the pinned categories and bidirectional classes. The
-rules match Python's `isprintable()` and `isspace()` for those data:
+`jb_unicode_properties(scalar, &properties)` returns `printable`,
+`whitespace` and `alphanumeric`, using the pinned categories and
+bidirectional classes. The rules match Python's `isprintable()`, `isspace()`
+and `isalnum()` for those data. `alphanumeric` covers the letter and number
+categories. For printable characters:
 ASCII space is printable; other separators, controls, unassigned and
 private-use characters are not. Invalid scalars or a missing result return
 `HAL_EINVAL` without changing the result. New Unicode data can change the
 classification of previously unassigned characters. See
 [dependencies](dependencies.md#optional-unicode) for pins, licenses and table cost.
+
+`jb_unicode_lower(scalar, out, &count)` and `jb_unicode_casefold(scalar, out,
+&count)` write at most `JB_UNICODE_CASE_MAX` scalars. They map one character
+as Python's `str.lower()` and `str.casefold()` map a one-character string:
+lowercase uses the simple mapping, except that U+0130 becomes U+0069 U+0307;
+case folding uses the full folding and can return up to three scalars, such
+as `ffi` for U+FB03. Neither normalizes the result, and Final_Sigma, which
+depends on the surrounding text, does not apply. Invalid scalars or missing
+arguments return `HAL_EINVAL` without changing the outputs.
 
 ## Parsing
 

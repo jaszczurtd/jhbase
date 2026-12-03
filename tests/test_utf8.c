@@ -277,26 +277,89 @@ static void test_nfc_rejects_bad_input_and_resource_limits(void) {
 
 static void test_unicode_properties_for_unit_validation(void) {
   TEST_ASSERT_EQUAL_STRING(JB_EXPECTED_UNICODE, jb_unicode_version());
+  /* Python's isprintable(), isspace() and isalnum(); U+1E6C0 has Unicode 18.0 data. */
   static const struct {
     uint32_t scalar;
     bool printable;
     bool space;
-  } vectors[] = {{0x20, true, true},     {0x09, false, true},    {0x1c, false, true},
-                 {0xa0, false, true},    {0x2028, false, true},  {0x200b, false, false},
-                 {0, false, false},      {0x301, true, false},   {0x3a9, true, false},
-                 {0x1f600, true, false}, {0xe000, false, false}, {0x10ffff, false, false},
-                 {0x1e6c0, true, false}};
+    bool alphanumeric;
+  } vectors[] = {
+      {0x20, true, true, false},     {0x09, false, true, false},    {0x1c, false, true, false},
+      {0xa0, false, true, false},    {0x2028, false, true, false},  {0x200b, false, false, false},
+      {0, false, false, false},      {0x301, true, false, false},   {0x3a9, true, false, true},
+      {0x1f600, true, false, false}, {0xe000, false, false, false}, {0x10ffff, false, false, false},
+      {0x1e6c0, true, false, true},  {'z', true, false, true},      {'0', true, false, true},
+      {'_', true, false, false},     {0x141, true, false, true},    {0xb2, true, false, true},
+      {0x2160, true, false, true},   {0x2122, true, false, false},  {0x2013, true, false, false},
+      {0x2b0, true, false, true},    {0x1c5, true, false, true},    {0x4e00, true, false, true},
+      {0x660, true, false, true},    {0x903, true, false, false}};
   for (size_t i = 0; i < COUNTOF(vectors); ++i) {
-    jb_unicode_properties_t properties = {false, false};
+    jb_unicode_properties_t properties = {false, false, false};
     TEST_ASSERT_EQUAL(HAL_OK, jb_unicode_properties(vectors[i].scalar, &properties));
     TEST_ASSERT_EQUAL(vectors[i].printable, properties.printable);
     TEST_ASSERT_EQUAL(vectors[i].space, properties.whitespace);
+    TEST_ASSERT_EQUAL_MESSAGE(vectors[i].alphanumeric, properties.alphanumeric, "alphanumeric");
   }
-  jb_unicode_properties_t properties = {true, true};
+  jb_unicode_properties_t properties = {true, true, true};
   TEST_ASSERT_EQUAL(HAL_EINVAL, jb_unicode_properties(0xd800, &properties));
   TEST_ASSERT_TRUE(properties.printable);
+  TEST_ASSERT_TRUE(properties.alphanumeric);
   TEST_ASSERT_EQUAL(HAL_EINVAL, jb_unicode_properties(0x110000, &properties));
   TEST_ASSERT_EQUAL(HAL_EINVAL, jb_unicode_properties(0, NULL));
+}
+
+/* Expected values are Python's str.lower() and str.casefold() of one character. */
+static void test_unicode_case_mapping(void) {
+  static const struct {
+    uint32_t scalar;
+    size_t lower_count;
+    uint32_t lower[JB_UNICODE_CASE_MAX];
+    size_t fold_count;
+    uint32_t fold[JB_UNICODE_CASE_MAX];
+  } vectors[] = {
+      {'A', 1, {'a'}, 1, {'a'}},
+      {'a', 1, {'a'}, 1, {'a'}},
+      {'0', 1, {'0'}, 1, {'0'}},
+      {0, 1, {0}, 1, {0}},
+      {0x141, 1, {0x142}, 1, {0x142}},
+      {0x130, 2, {0x69, 0x307}, 2, {0x69, 0x307}},
+      {0x131, 1, {0x131}, 1, {0x131}},
+      {0xdf, 1, {0xdf}, 2, {'s', 's'}},
+      {0x1e9e, 1, {0xdf}, 2, {'s', 's'}},
+      {0x3a3, 1, {0x3c3}, 1, {0x3c3}},
+      {0x3c2, 1, {0x3c2}, 1, {0x3c3}},
+      {0xfb03, 1, {0xfb03}, 3, {'f', 'f', 'i'}},
+      {0x390, 1, {0x390}, 3, {0x3b9, 0x308, 0x301}},
+      {0x1c5, 1, {0x1c6}, 1, {0x1c6}},
+      {0x212a, 1, {'k'}, 1, {'k'}},
+      {0x1f88, 1, {0x1f80}, 2, {0x1f00, 0x3b9}},
+      {0x10400, 1, {0x10428}, 1, {0x10428}},
+      {0x13a0, 1, {0xab70}, 1, {0x13a0}},
+      {0xab70, 1, {0xab70}, 1, {0x13a0}},
+      {0x10ffff, 1, {0x10ffff}, 1, {0x10ffff}},
+  };
+  for (size_t i = 0; i < COUNTOF(vectors); ++i) {
+    uint32_t out[JB_UNICODE_CASE_MAX] = {0};
+    size_t count = 0;
+    TEST_ASSERT_EQUAL(HAL_OK, jb_unicode_lower(vectors[i].scalar, out, &count));
+    TEST_ASSERT_EQUAL_size_t(vectors[i].lower_count, count);
+    TEST_ASSERT_EQUAL_UINT32_ARRAY(vectors[i].lower, out, count);
+    TEST_ASSERT_EQUAL(HAL_OK, jb_unicode_casefold(vectors[i].scalar, out, &count));
+    TEST_ASSERT_EQUAL_size_t(vectors[i].fold_count, count);
+    TEST_ASSERT_EQUAL_UINT32_ARRAY(vectors[i].fold, out, count);
+  }
+  uint32_t out[JB_UNICODE_CASE_MAX] = {7, 7, 7};
+  size_t count = 9;
+  TEST_ASSERT_EQUAL(HAL_EINVAL, jb_unicode_lower(0xd800, out, &count));
+  TEST_ASSERT_EQUAL(HAL_EINVAL, jb_unicode_casefold(0xdfff, out, &count));
+  TEST_ASSERT_EQUAL(HAL_EINVAL, jb_unicode_lower(0x110000, out, &count));
+  TEST_ASSERT_EQUAL(HAL_EINVAL, jb_unicode_casefold(0x110000, out, &count));
+  TEST_ASSERT_EQUAL_UINT32(7, out[0]);
+  TEST_ASSERT_EQUAL_size_t(9, count);
+  TEST_ASSERT_EQUAL(HAL_EINVAL, jb_unicode_lower('A', NULL, &count));
+  TEST_ASSERT_EQUAL(HAL_EINVAL, jb_unicode_lower('A', out, NULL));
+  TEST_ASSERT_EQUAL(HAL_EINVAL, jb_unicode_casefold('A', NULL, &count));
+  TEST_ASSERT_EQUAL(HAL_EINVAL, jb_unicode_casefold('A', out, NULL));
 }
 
 /* The independent Unicode conformance corpus defines the expected NFC bytes. */
@@ -358,6 +421,7 @@ int main(void) {
   RUN_TEST(test_nfc_query_and_embedded_nul);
   RUN_TEST(test_nfc_rejects_bad_input_and_resource_limits);
   RUN_TEST(test_unicode_properties_for_unit_validation);
+  RUN_TEST(test_unicode_case_mapping);
   RUN_TEST(test_unicode_normalization_corpus);
 #endif
   return UNITY_END();

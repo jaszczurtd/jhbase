@@ -42,7 +42,11 @@ must not overlap an input string or the output buffer; these overlaps give
 of whether to follow the final link. `jb_fs_list` reports immediate entries
 except `.` and `..` in unspecified native order. The callback borrows each
 name and metadata only during its call; a callback error stops enumeration.
-Metadata does not follow the final link.
+Metadata does not follow the final link. An entry removed between reading
+the directory and reading its metadata is skipped. A name without a UTF-8
+form (POSIX bytes that are not UTF-8, a Windows name with an unpaired
+surrogate) ends the listing with `HAL_EPROTO`. `jb_fs_list_utf8` skips such
+an entry instead, for directories such as `/dev` where anyone can add names.
 With `follow_symlinks=false`, status also ignores trailing separators to
 inspect the link itself.
 

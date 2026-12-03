@@ -49,6 +49,7 @@ static void invalid_parameters(void) {
   TEST_ASSERT_EQUAL_INT(HAL_EINVAL, jb_serial_read(NULL, NULL, 0, 0, &count));
   TEST_ASSERT_EQUAL_UINT(0, count);
   TEST_ASSERT_EQUAL_INT(HAL_EINVAL, jb_serial_set_lines(NULL, false, false));
+  TEST_ASSERT_EQUAL_INT(HAL_EINVAL, jb_serial_set_hangup(NULL, false));
   TEST_ASSERT_EQUAL_INT(HAL_EINVAL, jb_serial_visit(NULL, NULL));
   jb_serial_close(NULL);
 }
@@ -760,6 +761,46 @@ static void baud_rates(void) {
   TEST_ASSERT_EQUAL_INT(0, close(slave));
   TEST_ASSERT_EQUAL_INT(0, close(master));
 }
+
+static tcflag_t control_flags(int descriptor) {
+#ifdef TCGETS2
+  struct termios2 config;
+  TEST_ASSERT_EQUAL_INT(0, syscall(SYS_ioctl, descriptor, TCGETS2, &config));
+#else
+  struct termios config;
+  TEST_ASSERT_EQUAL_INT(0, syscall(SYS_ioctl, descriptor, TCGETS, &config));
+#endif
+  return config.c_cflag;
+}
+
+static void hangup_on_close(void) {
+  const int master = posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK);
+  TEST_ASSERT_GREATER_OR_EQUAL_INT(0, master);
+  TEST_ASSERT_EQUAL_INT(0, grantpt(master));
+  TEST_ASSERT_EQUAL_INT(0, unlockpt(master));
+  const char *path = ptsname(master);
+  TEST_ASSERT_NOT_NULL(path);
+  const int slave = open(path, O_RDONLY | O_NOCTTY | O_NONBLOCK);
+  TEST_ASSERT_GREATER_OR_EQUAL_INT(0, slave);
+
+  jb_serial_t *port = NULL;
+  TEST_ASSERT_EQUAL_INT(HAL_OK, jb_serial_open(path, 250000, &port));
+  TEST_ASSERT_EQUAL_INT(HAL_OK, jb_serial_set_hangup(port, false));
+  TEST_ASSERT_EQUAL_HEX32(0, control_flags(slave) & HUPCL);
+  TEST_ASSERT_EQUAL_INT(HAL_OK, jb_serial_set_hangup(port, true));
+  TEST_ASSERT_EQUAL_HEX32(HUPCL, control_flags(slave) & HUPCL);
+  TEST_ASSERT_EQUAL_INT(HAL_OK, jb_serial_set_hangup(port, false));
+  jb_serial_close(port);
+  /* The flag outlives the handle; the line speed stays as opened. */
+  TEST_ASSERT_EQUAL_HEX32(0, control_flags(slave) & HUPCL);
+#ifdef TCGETS2
+  struct termios2 config;
+  TEST_ASSERT_EQUAL_INT(0, syscall(SYS_ioctl, slave, TCGETS2, &config));
+  TEST_ASSERT_EQUAL_UINT32(250000, config.c_ospeed);
+#endif
+  TEST_ASSERT_EQUAL_INT(0, close(slave));
+  TEST_ASSERT_EQUAL_INT(0, close(master));
+}
 #endif
 
 int main(void) {
@@ -776,6 +817,7 @@ int main(void) {
   RUN_TEST(sysfs_ports);
   RUN_TEST(pseudo_terminal);
   RUN_TEST(baud_rates);
+  RUN_TEST(hangup_on_close);
 #endif
   return UNITY_END();
 }

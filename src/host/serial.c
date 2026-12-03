@@ -86,6 +86,12 @@ static hal_status_t set_lines(jb_serial_t *port, bool dtr, bool rts) {
   return SetCommState(port->handle, &config) ? HAL_OK : serial_error(GetLastError());
 }
 
+static hal_status_t set_hangup(jb_serial_t *port, bool hangup) {
+  (void)port;
+  (void)hangup;
+  return HAL_EUNSUPPORTED;
+}
+
 static hal_status_t transfer(jb_serial_t *port, void *input, const void *output, size_t size,
                              uint32_t timeout_ms, size_t *count) {
   const DWORD length = size > INT32_MAX ? INT32_MAX : (DWORD)size;
@@ -194,6 +200,25 @@ static hal_status_t set_lines(jb_serial_t *port, bool dtr, bool rts) {
   return syscall(SYS_ioctl, port->fd, TIOCMSET, &lines) == 0 ? HAL_OK : serial_error(errno);
 }
 
+static hal_status_t set_hangup(jb_serial_t *port, bool hangup) {
+#ifdef TCGETS2
+  struct termios2 config;
+  const unsigned long get_config = TCGETS2;
+  const unsigned long set_config = TCSETS2;
+#else
+  struct termios config;
+  const unsigned long get_config = TCGETS;
+  const unsigned long set_config = TCSETS;
+#endif
+  if (syscall(SYS_ioctl, port->fd, get_config, &config) < 0)
+    return serial_error(errno);
+  if (hangup)
+    config.c_cflag |= HUPCL;
+  else
+    config.c_cflag &= ~(tcflag_t)HUPCL;
+  return syscall(SYS_ioctl, port->fd, set_config, &config) == 0 ? HAL_OK : serial_error(errno);
+}
+
 static uint64_t monotonic_ms(void) {
   struct timespec time;
   clock_gettime(CLOCK_MONOTONIC, &time);
@@ -260,6 +285,10 @@ hal_status_t jb_serial_open(const char *device, uint32_t baud, jb_serial_t **por
 
 hal_status_t jb_serial_set_lines(jb_serial_t *port, bool dtr, bool rts) {
   return port != NULL ? set_lines(port, dtr, rts) : HAL_EINVAL;
+}
+
+hal_status_t jb_serial_set_hangup(jb_serial_t *port, bool hangup) {
+  return port != NULL ? set_hangup(port, hangup) : HAL_EINVAL;
 }
 
 static hal_status_t serial_transfer(jb_serial_t *port, void *input, const void *output, size_t size,

@@ -146,9 +146,18 @@ typedef hal_status_t (*jb_fs_entry_fn)(void *context, const char *name, const jb
  * @param entry Required callback; metadata errors stop before its call.
  * @param context Passed unchanged to entry; NULL allowed.
  * @return HAL_OK, the callback's status, or a filesystem/encoding error.
- * A concurrent edit can make an entry disappear or change during the call.
+ * A concurrent edit can make an entry disappear or change during the call;
+ * an entry removed before its metadata is read is skipped.
  */
 hal_status_t jb_fs_list(const char *path, jb_fs_entry_fn entry, void *context);
+
+/** jb_fs_list, but an entry whose name has no UTF-8 form (POSIX bytes that
+ * are not UTF-8, a Windows name with an unpaired surrogate) is skipped
+ * instead of ending the listing with HAL_EPROTO. For directories where
+ * anyone can add names, such as /dev, when only names that UTF-8 can spell
+ * matter.
+ */
+hal_status_t jb_fs_list_utf8(const char *path, jb_fs_entry_fn entry, void *context);
 
 /** Create a directory, optionally creating missing parent directories.
  * Existing directories (including links to directories) succeed. Other

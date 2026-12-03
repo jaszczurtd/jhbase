@@ -78,6 +78,12 @@ hal_status_t jb_serial_open(const char *device, uint32_t baud, jb_serial_t **por
 /** Set DTR and RTS. A driver without modem control can reject this request. */
 hal_status_t jb_serial_set_lines(jb_serial_t *port, bool dtr, bool rts);
 
+/** Choose whether the last close of the port lowers DTR and RTS: the HUPCL
+ * flag on Linux, which is usually set. With hangup false the lines keep their
+ * state after jb_serial_close. Windows has no such setting and returns
+ * HAL_EUNSUPPORTED. */
+hal_status_t jb_serial_set_hangup(jb_serial_t *port, bool hangup);
+
 /** Read or write up to size bytes. HAL_OK reports a positive count for a
  * nonempty buffer, which may be shorter than size. A zero-byte transfer
  * succeeds. Timeout is in milliseconds, at most INT32_MAX. A zero timeout

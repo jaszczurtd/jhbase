@@ -2,7 +2,7 @@
 #define JB_UNICODE_H
 
 /** @file unicode.h
- * Optional Unicode normalization and character properties. Build with
+ * Optional Unicode normalization, character properties and case mapping. Build with
  * JHBASE_UNICODE=ON and link jb::unicode. Calls allocate no memory and retain
  * no state. JSON parsing never normalizes text implicitly.
  */
@@ -14,11 +14,15 @@
 extern "C" {
 #endif
 
-/** Character properties used by configuration validation. */
+/** Character properties used by configuration validation and text matching. */
 typedef struct {
-  bool printable;  /**< Letters, marks, numbers, punctuation, symbols and ASCII space. */
-  bool whitespace; /**< Unicode separators or bidirectional whitespace controls. */
+  bool printable;    /**< Letters, marks, numbers, punctuation, symbols and ASCII space. */
+  bool whitespace;   /**< Unicode separators or bidirectional whitespace controls. */
+  bool alphanumeric; /**< Letter or number categories (L*, N*). */
 } jb_unicode_properties_t;
+
+/** Most scalars that one case mapping produces. */
+#define JB_UNICODE_CASE_MAX 3
 
 /** Return the pinned Unicode data version as a library-owned static string. */
 const char *jb_unicode_version(void);
@@ -30,8 +34,31 @@ const char *jb_unicode_version(void);
  * Printable excludes separator/control/unassigned categories, except U+0020.
  * Whitespace matches the separator and bidirectional rules used by Python's
  * str.isspace(), evaluated with this module's pinned Unicode data.
+ * Alphanumeric matches Python's str.isalnum() for those data.
  */
 hal_status_t jb_unicode_properties(uint32_t scalar, jb_unicode_properties_t *out);
+
+/** Lowercase one scalar as Python's str.lower() maps a one-character string:
+ * the simple mapping of the pinned data, except that U+0130 becomes
+ * U+0069 U+0307. A scalar without a mapping is returned unchanged.
+ * @param scalar Unicode scalar value, including U+0000.
+ * @param out Required array of JB_UNICODE_CASE_MAX scalars.
+ * @param count Required result: the scalars written, one or two.
+ * @return HAL_OK or HAL_EINVAL for a NULL argument, a surrogate or an
+ * invalid scalar; outputs are unchanged on failure.
+ */
+hal_status_t jb_unicode_lower(uint32_t scalar, uint32_t out[JB_UNICODE_CASE_MAX], size_t *count);
+
+/** Case-fold one scalar as Python's str.casefold() does: full case folding
+ * (status C and F) of the pinned data, without normalization. A scalar
+ * without a folding is returned unchanged.
+ * @param scalar Unicode scalar value, including U+0000.
+ * @param out Required array of JB_UNICODE_CASE_MAX scalars.
+ * @param count Required result: the scalars written, one to three.
+ * @return HAL_OK or HAL_EINVAL for a NULL argument, a surrogate or an
+ * invalid scalar; outputs are unchanged on failure.
+ */
+hal_status_t jb_unicode_casefold(uint32_t scalar, uint32_t out[JB_UNICODE_CASE_MAX], size_t *count);
 
 /** Measure the typed workspace needed for NFC, including terminator space.
  * @param input UTF-8 bytes; NULL is allowed only for zero length. NUL is data.
