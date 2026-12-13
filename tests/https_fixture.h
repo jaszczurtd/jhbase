@@ -21,7 +21,8 @@ typedef enum {
   HF_CLOSE,       /* close at once */
   HF_STALL,       /* keep open without sending anything */
   HF_CUT,         /* relay to port, close after cut_after bytes towards the client */
-  HF_HOLD         /* relay to port, then stop after cut_after bytes and keep it open */
+  HF_HOLD,        /* relay to port, then stop after cut_after bytes and keep it open */
+  HF_PACE         /* relay to port, waiting cut_after milliseconds after each received chunk */
 } hf_action_kind_t;
 
 typedef struct {

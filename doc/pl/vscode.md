@@ -14,8 +14,10 @@ zgodności z toolchainem tego systemu.
 - Ninja albo na Windows Developer PowerShell z NMake i `cl.exe`. Generator
   Visual Studio nie zapisuje bazy kompilacji, dlatego skrypt wybiera Ninja,
   a gdy jej brakuje, NMake Makefiles.
-- Przypięte źródła Unity: `./scripts/ensure_tools.sh unity` na Linuksie albo
-  `JHBASE_TOOLS_ROOT` wskazujący zainstalowany katalog narzędzi.
+- Przygotuj przypięte źródła Unity przez `./scripts/ensure_tools.sh unity` na
+  Linuksie lub `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\ensure_tools.ps1 unity`
+  na Windows. Ustaw
+  `JHBASE_TOOLS_ROOT`, aby użyć istniejącego katalogu narzędzi.
 - Fixture liczb HAL do testów w `../JaszczurHAL` albo `JHBASE_HAL_ROOT`.
 - Rozszerzenie `ms-vscode.cpptools`; `ms-vscode.cmake-tools` jest opcjonalne
   i konfiguruje w `.build/vscode/cmake-tools`.

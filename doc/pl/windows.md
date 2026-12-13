@@ -76,6 +76,13 @@ w PATH zwykłego terminala: runner sam ładuje moduł developer shell Visual Stu
 
 ## Uruchomienie testów
 
+W istniejącym checkoucie przygotuj zależności z PowerShella:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\ensure_tools.ps1 unity utf8proc unicode-test libarchive zlib curl
+powershell -NoProfile -ExecutionPolicy Bypass -File .\runalltests.ps1
+```
+
 Przygotuj paczkę na Linuksie ze sprawdzanej migawki źródeł. Potrzebuje ona
 checkoutu HAL wskazanego przez `JHBASE_HAL_ROOT` (domyślnie `../JaszczurHAL`)
 oraz sześciu zależności: Unity, utf8proc, libarchive, zlib, curl i zestawu danych do

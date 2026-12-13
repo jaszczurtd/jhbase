@@ -36,4 +36,7 @@ if(@JHBASE_DOWNLOAD@ AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/jhbaseDownloadTargets
   endif()
   include("${CMAKE_CURRENT_LIST_DIR}/jhbaseDownloadTargets.cmake")
 endif()
+if(@JHBASE_INSTALLER@ AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/jhbaseInstallerTargets.cmake")
+  include("${CMAKE_CURRENT_LIST_DIR}/jhbaseInstallerTargets.cmake")
+endif()
 check_required_components(jhbase)

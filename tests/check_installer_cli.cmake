@@ -1,0 +1,40 @@
+cmake_minimum_required(VERSION 3.22)
+file(REMOVE_RECURSE "${JB_TEST_ROOT}")
+set(source "${JB_TEST_ROOT}/source")
+set(cache "${JB_TEST_ROOT}/cache ł")
+set(version "1.2.3")
+string(REPEAT "0" 64 digest)
+file(CONFIGURE OUTPUT "${source}/third_party/pmd_version.conf" NEWLINE_STYLE CRLF @ONLY
+  CONTENT "PMD_VERSION=@version@\nPMD_URL=https://example.invalid/pmd.zip?release=1\nPMD_SHA256=@digest@\n")
+
+function(check expected diagnostic)
+  execute_process(COMMAND "${JB_INSTALLER_EXE}" --check --source-root "${source}"
+    --tools-root "${cache}" --cmake "${CMAKE_COMMAND}" --git "${CMAKE_COMMAND}" pmd
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+  if(NOT result STREQUAL "${expected}" OR NOT "${output}${error}" MATCHES "${diagnostic}")
+    message(FATAL_ERROR "PMD check returned ${result}, expected ${expected} (${diagnostic}).\n${output}${error}")
+  endif()
+endfunction()
+
+check(1 "Pinned pmd is not ready")
+if(EXISTS "${cache}")
+  message(FATAL_ERROR "Checking an empty cache created the tools root")
+endif()
+
+set(pmd "${cache}/pmd/pmd-bin-${version}")
+set(launcher "${pmd}/bin/pmd")
+if(CMAKE_HOST_WIN32)
+  string(APPEND launcher ".bat")
+endif()
+file(WRITE "${launcher}" "")
+file(CHMOD "${launcher}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+file(CONFIGURE OUTPUT "${cache}/pmd/.jhbase-component" NEWLINE_STYLE LF @ONLY
+  CONTENT "pmd|@version@|@digest@\n")
+check(1 "Pinned pmd is not ready")
+file(WRITE "${pmd}/lib/pmd-cli-${version}.jar" "")
+check(0 "Pinned tools ready")
+file(GLOB locks "${cache}/*.jb-install-lock")
+if(locks)
+  message(FATAL_ERROR "Checking an installed cache created a lock file")
+endif()
+file(REMOVE_RECURSE "${JB_TEST_ROOT}")

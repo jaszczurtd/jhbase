@@ -134,6 +134,14 @@ a server that does not answer or a stuck disk write, the call returns anyway
 and abandons the attempt: the worker deletes its temporary file once the
 system call returns, and `jb_download_global_cleanup` waits for it.
 
+`jb_download_file_with_policy` accepts a `jb_download_policy_t`. Set
+`idle_timeout_ms` to limit the time between response headers or body writes
+after a connection succeeds. A timeout due to inactivity can start another
+attempt. With an inactivity limit, you can set `options.timeout_ms` to zero
+to allow a long transfer to continue while it makes progress. In this mode a
+retry delay longer than the inactivity limit ends the call with the last
+failure.
+
 ## Proxy
 
 `options.proxy = NULL` connects directly and ignores the `https_proxy`,
@@ -146,6 +154,13 @@ use Basic authentication; a proxy that accepts only another method answers
 `socks4a`, `socks5` or `socks5h`; without a scheme it is an HTTP proxy,
 whatever its host name. Another scheme or a malformed proxy URL gives
 `HAL_EINVAL` before any connection.
+
+To opt into proxy settings from the environment, leave `options.proxy` unset
+and set `use_proxy_environment` in the policy. libcurl uses variables such as
+`https_proxy`, `HTTPS_PROXY` and `no_proxy` for the first URL and for each
+redirect. An explicit `options.proxy` takes precedence. Keep the environment
+unchanged until all transfers and any abandoned workers finish. Download
+diagnostics omit values from proxy environment variables.
 
 ## Signals and threads
 

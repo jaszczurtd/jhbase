@@ -136,6 +136,14 @@ odpowiada, albo zawieszony zapis na dysk, wywołanie i tak wraca i porzuca
 próbę: wątek roboczy usuwa plik tymczasowy, gdy wywołanie systemowe wróci,
 a `jb_download_global_cleanup` na niego czeka.
 
+`jb_download_file_with_policy` przyjmuje ustawienia `jb_download_policy_t`.
+`idle_timeout_ms` ogranicza czas między odebraniem nagłówków odpowiedzi
+lub zapisem danych po zestawieniu połączenia. Przekroczenie limitu
+bezczynności może uruchomić kolejną próbę. Z ustawionym limitem bezczynności
+możesz ustawić `options.timeout_ms` na zero, aby długi transfer trwał, dopóki
+robi postępy. W tym trybie przerwa przed ponowieniem dłuższa od limitu
+bezczynności kończy wywołanie ostatnim błędem.
+
 ## Proxy
 
 `options.proxy = NULL` łączy się bezpośrednio i pomija zmienne środowiskowe
@@ -148,6 +156,13 @@ uwierzytelniania Basic; proxy, które przyjmuje tylko inną metodę, odpowiada
 `socks4`, `socks4a`, `socks5` albo `socks5h`; bez schematu oznacza proxy HTTP,
 niezależnie od nazwy hosta. Inny schemat lub błędny URL proxy daje
 `HAL_EINVAL` przed jakimkolwiek połączeniem.
+
+Aby korzystać z ustawień proxy ze środowiska, zostaw `options.proxy` puste
+i ustaw `use_proxy_environment` w ustawieniach dodatkowych. libcurl stosuje
+zmienne takie jak `https_proxy`, `HTTPS_PROXY` i `no_proxy` dla pierwszego
+URL i każdego przekierowania. Jawne `options.proxy` ma pierwszeństwo. Nie
+zmieniaj środowiska, dopóki nie skończą się transfery i porzucone wątki robocze.
+Diagnostyka pobierania pomija wartości zmiennych środowiskowych proxy.
 
 ## Sygnały i wątki
 

@@ -13,8 +13,10 @@ validated; sharing the script does not establish support for its toolchain.
 - Ninja, or on Windows a Developer PowerShell with NMake and `cl.exe`. The
   Visual Studio generator writes no compile database, so the driver prefers
   Ninja and falls back to NMake Makefiles.
-- The pinned Unity sources: `./scripts/ensure_tools.sh unity` on Linux, or
-  `JHBASE_TOOLS_ROOT` pointing at an installed tools directory.
+- Prepare the pinned Unity sources with `./scripts/ensure_tools.sh unity` on
+  Linux or `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\ensure_tools.ps1 unity`
+  on Windows. Set
+  `JHBASE_TOOLS_ROOT` to reuse an installed tools directory.
 - The HAL numeric test fixture at `../JaszczurHAL`, or `JHBASE_HAL_ROOT`.
 - The `ms-vscode.cpptools` extension; `ms-vscode.cmake-tools` is optional and
   configures below `.build/vscode/cmake-tools`.

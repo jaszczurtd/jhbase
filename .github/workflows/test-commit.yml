@@ -64,13 +64,13 @@ jobs:
           persist-credentials: false
       - name: Install system tools
         run: |
-          packages=(cmake ninja-build gcc g++ curl git)
+          packages=(cmake ninja-build gcc g++ curl git libssl-dev ca-certificates)
           help=$(./runalltests.sh --help)
           if [[ "$help" != *--prepare* ]]; then
             packages+=(make default-jre-headless unzip)
           fi
           case "$JB_STAGE" in
-            host|sanitizers|memcheck|clean) packages+=(libssl-dev openssl) ;;
+            host|sanitizers|memcheck|clean) packages+=(openssl) ;;
           esac
           case "$JB_STAGE" in
             sanitizers|fuzz|comparison) packages+=(clang-18 libclang-rt-18-dev) ;;
@@ -143,7 +143,7 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Prepare pinned dependencies
-        shell: bash
+        shell: powershell
         env:
           # Also support a commit with the earlier Unity bootstrap.
           GIT_CONFIG_COUNT: '2'
@@ -151,7 +151,16 @@ jobs:
           GIT_CONFIG_VALUE_0: 'false'
           GIT_CONFIG_KEY_1: core.eol
           GIT_CONFIG_VALUE_1: lf
-        run: bash ./scripts/ensure_tools.sh unity utf8proc unicode-test libarchive zlib curl
+        run: |
+          $tools = @('unity', 'utf8proc', 'unicode-test', 'libarchive', 'zlib', 'curl')
+          if (Test-Path -LiteralPath 'scripts/ensure_tools.ps1') {
+            & './scripts/ensure_tools.ps1' -j4 @tools
+          } else {
+            $git = (Get-Command git.exe -CommandType Application).Source
+            $gitBash = Join-Path (Split-Path (Split-Path $git)) 'bin/bash.exe'
+            & $gitBash './scripts/ensure_tools.sh' @tools
+          }
+          exit $LASTEXITCODE
       - name: Run native CTest configurations
         shell: powershell
         run: ./runalltests.ps1 -Architecture $env:JB_ARCHITECTURE -Jobs 4

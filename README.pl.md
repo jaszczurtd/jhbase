@@ -16,8 +16,10 @@ z których korzysta JaszczurHAL. HAL używa też jej
 kompiluje do swoich bibliotek firmware.
 Biblioteka nie konfiguruje ani nie linkuje HAL.
 
-Do kompilacji potrzebne są CMake co najmniej 3.22 i kompilator C11/C++17,
-po wcześniejszym `./scripts/ensure_tools.sh unity`:
+Do kompilacji potrzebne są CMake co najmniej 3.22 i kompilator C11/C++17.
+Przygotuj Unity poleceniem `./scripts/ensure_tools.sh unity` na Linuksie
+lub `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\ensure_tools.ps1 unity`
+na Windows.
 
 ```sh
 cmake -S . -B .build/host -G Ninja -DCMAKE_BUILD_TYPE=Release

@@ -50,25 +50,33 @@ typedef struct {
   const char *ca_file; /**< NULL uses the system store: the Windows certificate store, or the
                           bundle/directory of the distribution found when the library was built
                           on Linux. Otherwise the UTF-8 path of a PEM bundle that replaces it. */
-  const char *proxy;   /**< NULL connects directly and ignores proxy environment variables;
-                          otherwise an explicit proxy URL such as "http://host:3128"
-                          (http, https, socks4, socks4a, socks5 or socks5h; without a scheme an
-                          HTTP proxy). Credentials in it use Basic authentication. */
+  const char *proxy;   /**< Explicit proxy URL such as "http://host:3128" (http, https, socks4,
+                          socks4a, socks5 or socks5h; without a scheme an HTTP proxy).
+                          Credentials use Basic authentication. NULL connects directly unless
+                          the download policy enables environment proxies. */
   jb_download_progress_fn progress; /**< Optional progress report; NULL disables it. */
   jb_cancel_fn canceled;            /**< Polled on the calling thread before each attempt, at least
                                        every 50 ms while an attempt or a retry delay runs, and once
                                        more before a complete body is published; NULL disables it. */
   void *context;                    /**< Passed unchanged to progress and canceled; NULL allowed. */
   uint32_t connect_timeout_ms;      /**< Required; limit of one connection, also DNS and TLS. */
-  uint32_t timeout_ms;     /**< Required; budget of the whole call from its start, shared by all
-                              attempts and retry delays. */
-  uint32_t retry_delay_ms; /**< Wait before another attempt; a longer Retry-After of the
-                              server wins. A wait that would end the budget stops retrying. */
-  uint32_t max_attempts;   /**< Required; transfers including the first one. */
-  uint32_t max_redirects;  /**< Redirects followed per attempt; 0 refuses any redirect. */
+  uint32_t timeout_ms;              /**< Budget of the whole call, including retries. Required by
+                                       jb_download_file. */
+  uint32_t retry_delay_ms;          /**< Wait before another attempt; a longer Retry-After of the
+                                       server wins. A wait that would end the budget stops retrying. */
+  uint32_t max_attempts;            /**< Required; transfers including the first one. */
+  uint32_t max_redirects;           /**< Redirects followed per attempt; 0 refuses any redirect. */
 } jb_download_options_t;
 
-/** Always cleared first by jb_download_file when non-NULL. */
+/** Opt-in behavior of jb_download_file_with_policy. Zero-initialize first. */
+typedef struct {
+  uint32_t idle_timeout_ms;   /**< Time without response headers or body progress
+                                after connecting. Zero disables this limit. */
+  bool use_proxy_environment; /**< Let libcurl select and bypass environment
+                                  proxies for each URL when options.proxy is NULL. */
+} jb_download_policy_t;
+
+/** Always cleared first by the download functions when non-NULL. */
 typedef struct {
   uint64_t bytes;    /**< Body bytes stored by the last attempt, also a failed one, including bytes
                         a failed write stored before its error. */
@@ -147,6 +155,25 @@ hal_status_t jb_download_info(jb_download_info_t *out);
  */
 hal_status_t jb_download_file(const char *url, const char *destination,
                               const jb_download_options_t *options, jb_download_result_t *result);
+
+/** Download with the same guarantees as jb_download_file and optional policy.
+ * A nonzero policy idle limit permits a zero options total timeout. With no
+ * total timeout, a retry delay longer than the idle limit stops retries.
+ * Timing out due to inactivity permits a retry.
+ * If policy enables environment proxies, leave the process environment
+ * unchanged until transfers and any abandoned workers have finished.
+ * Proxy environment values are excluded from transfer diagnostics.
+ * @param url Required HTTPS URL.
+ * @param destination Required absolute UTF-8 destination.
+ * @param options Required; explicit proxy settings take precedence.
+ * @param policy Optional; NULL selects the behavior of jb_download_file.
+ * @param result Required diagnostics, cleared before any other check.
+ * @return The same statuses as jb_download_file.
+ */
+hal_status_t jb_download_file_with_policy(const char *url, const char *destination,
+                                          const jb_download_options_t *options,
+                                          const jb_download_policy_t *policy,
+                                          jb_download_result_t *result);
 
 #ifdef __cplusplus
 }

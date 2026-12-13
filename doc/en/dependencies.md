@@ -147,6 +147,27 @@ OpenSSL and Threads again, because the static libcurl links them. curl uses
 the MIT-style [curl license](https://github.com/curl/curl/blob/3163ec065643ba20709f190111f42c3e1fe95273/COPYING).
 A newer libcurl reaches a program only after it is linked again.
 
+## Optional host installer
+
+`JHBASE_INSTALLER=ON` requires the host, archive and download options. It
+exports `jb::installer`. A standalone build also produces `jb_install_tools`
+in the build directory's `bin` subdirectory.
+
+[`jb/installer_source.h`](../../include/jb/installer_source.h) reads literal
+`KEY=VALUE` pins, determines the archive format from the HTTPS URL path and
+verifies SHA-256 before passing a cached or downloaded archive to the caller.
+It holds the cache entry's lock until that callback returns. The tool
+installer extracts ZIP and tar.gz with `jb::archive`. For the pinned Xtensa
+tar.xz it runs `cmake -E tar` in the private staging directory.
+
+[`jb/installer.h`](../../include/jb/installer.h) stages and verifies an
+installation under a destination lock. It publishes only a complete tree and
+can recover the previous tree after an interrupted upgrade. Check mode reads
+the destination and its stamp without locking or writing. When replacing an
+existing directory, readers outside the lock may briefly see it absent.
+A later installation reclaims private staging left for the same destination
+or cached archive.
+
 ## Buffered Ryu output
 
 The unmodified subset in [third_party/ryu](../../third_party/ryu/version.json)
@@ -190,8 +211,21 @@ Windows checks are listed in [testing](testing.md) and [Windows setup](windows.m
 
 Unity, cppcheck, PMD, the RISC-V and Xtensa toolchains and the oldest supported
 CMake are pinned in the
-[third_party](../../third_party) `*_version.conf` files and fetched, verified
-and built below `.build/tools` by [ensure_tools.sh](../../scripts/ensure_tools.sh).
+[third_party](../../third_party) `*_version.conf` files. The native installer
+fetches, verifies and builds them below `.build/tools`.
+Start it with [ensure_tools.sh](../../scripts/ensure_tools.sh) on Linux or
+[ensure_tools.ps1](../../scripts/ensure_tools.ps1) on Windows. Both modes use
+Git, CMake and a host C/C++ toolchain. On Linux they also need Ninja.
+Installation requires the OpenSSL development package and system CA
+certificates on Linux. It prepares the pinned libarchive, zlib and curl
+sources and builds `jb_install_tools` in the checkout's `.build` directory.
+`--check` builds a verifier in the same checkout using the C/C++ sources
+alone. It reads the installed tools and checks their pins offline. Worktrees
+can check the same tools root with their own verifier.
+
+Archive downloads honor `https_proxy` and `no_proxy` and their uppercase
+variants. The installer allows 30 seconds to connect and can retry a transfer
+that stops making progress for two minutes.
 Those files are the only pins of Unity, cppcheck, PMD, the RISC-V
 toolchain and the oldest supported CMake: JaszczurHAL reads them from its pinned jhbase checkout instead of
 keeping copies, so both gates run one revision of each tool. They carry

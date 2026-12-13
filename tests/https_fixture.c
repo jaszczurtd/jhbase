@@ -290,7 +290,7 @@ static void hf_drain(hf_server_t *server, hf_socket_t client) {
 /* Relay both directions; after limit bytes towards the client either return
  * (cut) or stop relaying and keep the client connected (hold). */
 static void hf_relay(hf_server_t *server, hf_socket_t client, hf_socket_t backend, size_t limit,
-                     bool hold) {
+                     bool hold, uint32_t pace_ms) {
   char buffer[16384];
   size_t forwarded = 0;
   while (!hf_stopping(server)) {
@@ -315,6 +315,8 @@ static void hf_relay(hf_server_t *server, hf_socket_t client, hf_socket_t backen
           hf_drain(server, client);
         return;
       }
+      if (pace_ms > 0u)
+        hf_sleep_ms(pace_ms);
     }
   }
 }
@@ -364,11 +366,14 @@ static void hf_route(hf_server_t *server, hf_socket_t client) {
   hf_unlock(&server->lock);
   if (action.kind == HF_STALL) {
     hf_drain(server, client);
-  } else if (action.kind == HF_FORWARD || action.kind == HF_CUT || action.kind == HF_HOLD) {
+  } else if (action.kind == HF_FORWARD || action.kind == HF_CUT || action.kind == HF_HOLD ||
+             action.kind == HF_PACE) {
     const hf_socket_t backend = hf_connect(action.port);
     if (backend != HF_NO_SOCKET) {
-      hf_relay(server, client, backend, action.kind == HF_FORWARD ? SIZE_MAX : action.cut_after,
-               action.kind == HF_HOLD);
+      const size_t limit =
+          action.kind == HF_CUT || action.kind == HF_HOLD ? action.cut_after : SIZE_MAX;
+      const uint32_t pace_ms = action.kind == HF_PACE ? (uint32_t)action.cut_after : 0u;
+      hf_relay(server, client, backend, limit, action.kind == HF_HOLD, pace_ms);
       hf_close(backend);
     }
   }
@@ -409,7 +414,7 @@ static void hf_tunnel(hf_server_t *server, hf_socket_t client) {
     return;
   }
   if (hf_send_all(client, established, sizeof(established) - 1u))
-    hf_relay(server, client, backend, SIZE_MAX, false);
+    hf_relay(server, client, backend, SIZE_MAX, false, 0u);
   hf_close(backend);
 }
 
@@ -711,7 +716,7 @@ static const char hf_config_format[] =
     "extendedKeyUsage = serverAuth\n"
     "subjectKeyIdentifier = hash\n"
     "authorityKeyIdentifier = keyid\n"
-    "subjectAltName = DNS:localhost\n"
+    "subjectAltName = DNS:localhost,IP:127.0.0.1\n"
     "crlDistributionPoints = URI:http://127.0.0.1:%u/root.crl\n"
     "[ wrong_ext ]\n"
     "basicConstraints = critical,CA:false\n"

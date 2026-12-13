@@ -6,6 +6,9 @@
 #include "jb/download.h"
 #include "jb/file.h"
 #include "jb/filesystem.h"
+#ifdef JB_TEST_INSTALLER
+#include "jb/installer_source.h"
+#endif
 #include "unity.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -184,6 +187,51 @@ static jb_download_options_t defaults(void) {
   options.max_redirects = 5u;
   return options;
 }
+
+#ifdef JB_TEST_INSTALLER
+static hal_status_t read_cached_archive(const char *file, void *context) {
+  jb_file_data_t bytes = {0};
+  TEST_ASSERT_EQUAL(HAL_OK, jb_file_read(file, sizeof ok_body, &bytes));
+  TEST_ASSERT_EQUAL_UINT(sizeof ok_body - 1u, bytes.length);
+  TEST_ASSERT_EQUAL_MEMORY(ok_body, bytes.data, bytes.length);
+  jb_file_release(&bytes);
+  ++*(unsigned *)context;
+  return HAL_OK;
+}
+
+static void test_installer_verifies_cold_and_warm_cache(void) {
+  static const char expected[] = "981ece35998aeea28c4f11cb16e8cb73b9fa5750adff4c673b859ceb501f1d23";
+  static const char wrong_sha[] =
+      "001ece35998aeea28c4f11cb16e8cb73b9fa5750adff4c673b859ceb501f1d23";
+  char cache[4096], remote[128];
+  join(cache, sizeof cache, out_dir, "installer-cache");
+  url(remote, sizeof remote, hf_tls_port(good), "ok");
+  jb_download_options_t options = defaults();
+  jb_download_result_t result;
+  unsigned callbacks = 0;
+  TEST_ASSERT_EQUAL(HAL_OK, jb_install_fetch(remote, expected, cache, &options, read_cached_archive,
+                                             &callbacks, &result));
+  TEST_ASSERT_EQUAL_UINT(1, result.attempts);
+  TEST_ASSERT_EQUAL_UINT(1, callbacks);
+  TEST_ASSERT_EQUAL(HAL_EPROTO, jb_install_fetch(remote, wrong_sha, cache, &options,
+                                                 read_cached_archive, &callbacks, &result));
+  TEST_ASSERT_EQUAL_UINT(1, result.attempts);
+  TEST_ASSERT_EQUAL_UINT(1, callbacks);
+  TEST_ASSERT_NOT_NULL(strstr(result.message, "SHA-256"));
+  TEST_ASSERT_EQUAL(HAL_OK, jb_install_fetch(remote, expected, cache, &options, read_cached_archive,
+                                             &callbacks, &result));
+  TEST_ASSERT_EQUAL_UINT(0, result.attempts);
+  TEST_ASSERT_EQUAL_UINT(2, callbacks);
+  join(cache, sizeof cache, out_dir, "installer-cache-no-total");
+  options.timeout_ms = 0u;
+  const jb_download_policy_t policy = {.idle_timeout_ms = 3500u};
+  TEST_ASSERT_EQUAL(HAL_OK,
+                    jb_install_fetch_with_policy(remote, expected, cache, &options, &policy, 1000u,
+                                                 read_cached_archive, &callbacks, &result));
+  TEST_ASSERT_EQUAL_UINT(1, result.attempts);
+  TEST_ASSERT_EQUAL_UINT(3, callbacks);
+}
+#endif
 
 /* A fresh destination directory per test, with a space and non-ASCII name. */
 static void destination(char *directory, size_t directory_capacity, char *file,
@@ -654,6 +702,36 @@ static void test_timeouts_bound_the_whole_call(void) {
   assert_entries(directory, 0u);
 }
 
+static void test_idle_policy_allows_slow_progress_and_times_out_stalls(void) {
+  char directory[4096], file[4096], address[512];
+  jb_download_options_t options = defaults();
+  jb_download_result_t result;
+  const jb_download_policy_t policy = {.idle_timeout_ms = 850u};
+  probe_t probe = {.cancel_at_ms = 6000u};
+  options.timeout_ms = 0u;
+  options.canceled = probe_canceled;
+  options.context = &probe;
+  destination(directory, sizeof(directory), file, sizeof(file), "idle policy");
+  const hf_action_t paced = {HF_PACE, hf_tls_port(good), 250u};
+  plan(&paced, 1u, HF_CLOSE);
+  url(address, sizeof(address), hf_server_port(router), "nolength");
+  probe.started_ms = hf_now_ms();
+  TEST_ASSERT_EQUAL_MESSAGE(HAL_OK,
+                            jb_download_file_with_policy(address, file, &options, &policy, &result),
+                            result.message);
+  TEST_ASSERT_TRUE(hf_now_ms() - probe.started_ms > policy.idle_timeout_ms);
+  assert_content(file, large_body, NO_LENGTH_BYTES);
+  const hf_action_t held = {HF_HOLD, hf_tls_port(good), HOLD_BYTES};
+  plan(&held, 1u, HF_CLOSE);
+  url(address, sizeof(address), hf_server_port(router), "large");
+  probe.started_ms = hf_now_ms();
+  TEST_ASSERT_EQUAL(HAL_ETIMEOUT,
+                    jb_download_file_with_policy(address, file, &options, &policy, &result));
+  TEST_ASSERT_TRUE(result.bytes > 0u && result.bytes < LARGE_BYTES);
+  assert_content(file, large_body, NO_LENGTH_BYTES);
+  assert_entries(directory, 1u);
+}
+
 static void test_cancellation_removes_the_partial_file(void) {
   char directory[4096], file[4096], address[512];
   jb_download_options_t options = defaults();
@@ -986,6 +1064,53 @@ static void test_proxy_is_explicit(void) {
   assert_entries(directory, 1u);
 }
 
+static void test_proxy_environment_respects_bypass_and_redirect(void) {
+  char directory[4096], file[4096], address[512], proxy_url[128];
+  jb_download_options_t options = defaults();
+  const jb_download_policy_t policy = {.use_proxy_environment = true};
+  jb_download_result_t result;
+  destination(directory, sizeof(directory), file, sizeof(file), "proxy environment");
+  url(address, sizeof(address), hf_tls_port(good), "ok");
+  (void)snprintf(proxy_url, sizeof(proxy_url), "http://127.0.0.1:%u",
+                 (unsigned)hf_server_port(proxy));
+
+  const uint32_t before = hf_server_connections(proxy);
+  set_environment("https_proxy", proxy_url);
+  const hal_status_t lower =
+      jb_download_file_with_policy(address, file, &options, &policy, &result);
+  set_environment("https_proxy", NULL);
+  TEST_ASSERT_EQUAL_MESSAGE(HAL_OK, lower, result.message);
+  TEST_ASSERT_EQUAL_UINT32(before + 1u, hf_server_connections(proxy));
+
+  set_environment("HTTPS_PROXY", proxy_url);
+  set_environment("NO_PROXY", "localhost");
+  const hal_status_t direct =
+      jb_download_file_with_policy(address, file, &options, &policy, &result);
+  const uint32_t after_direct = hf_server_connections(proxy);
+  set_environment("NO_PROXY", NULL);
+  set_environment("no_proxy", "127.0.0.1");
+  (void)snprintf(address, sizeof(address), "https://127.0.0.1:%u/redirect-https",
+                 (unsigned)hf_tls_port(good));
+  const hal_status_t redirected =
+      jb_download_file_with_policy(address, file, &options, &policy, &result);
+  set_environment("HTTPS_PROXY", NULL);
+  set_environment("no_proxy", NULL);
+  TEST_ASSERT_EQUAL(HAL_OK, direct);
+  TEST_ASSERT_EQUAL_UINT32(before + 1u, after_direct);
+  TEST_ASSERT_EQUAL_MESSAGE(HAL_OK, redirected, result.message);
+  TEST_ASSERT_EQUAL_UINT32(before + 2u, hf_server_connections(proxy));
+
+  set_environment("https_proxy", "http://test:proxy-test-secret@127.0.0.1:bad");
+  url(address, sizeof(address), hf_tls_port(good), "ok");
+  const hal_status_t failed =
+      jb_download_file_with_policy(address, file, &options, &policy, &result);
+  set_environment("https_proxy", NULL);
+  TEST_ASSERT_NOT_EQUAL(HAL_OK, failed);
+  TEST_ASSERT_NULL(strstr(result.message, "proxy-test-secret"));
+  assert_content(file, ok_body, sizeof(ok_body) - 1u);
+  assert_entries(directory, 1u);
+}
+
 typedef struct {
   char address[512];
   char file[4096];
@@ -1191,6 +1316,9 @@ int main(int argc, char **argv) {
   RUN_TEST(test_info_reports_the_linked_library);
   RUN_TEST(test_arguments_and_urls_are_checked_first);
   RUN_TEST(test_trusted_download_publishes_exact_bytes);
+#ifdef JB_TEST_INSTALLER
+  RUN_TEST(test_installer_verifies_cold_and_warm_cache);
+#endif
   RUN_TEST(test_failure_keeps_the_previous_destination);
   RUN_TEST(test_redirects_follow_https_only);
   RUN_TEST(test_verification_failures_are_final);
@@ -1202,6 +1330,7 @@ int main(int argc, char **argv) {
   RUN_TEST(test_transient_failures_are_retried);
   RUN_TEST(test_retry_after_is_honored_within_the_budget);
   RUN_TEST(test_timeouts_bound_the_whole_call);
+  RUN_TEST(test_idle_policy_allows_slow_progress_and_times_out_stalls);
   RUN_TEST(test_cancellation_removes_the_partial_file);
   RUN_TEST(test_size_limits);
 #ifdef __linux__
@@ -1212,6 +1341,7 @@ int main(int argc, char **argv) {
   RUN_TEST(test_slow_name_resolution_is_bounded);
 #endif
   RUN_TEST(test_proxy_is_explicit);
+  RUN_TEST(test_proxy_environment_respects_bypass_and_redirect);
   RUN_TEST(test_independent_calls_run_concurrently);
   int failures = UNITY_END();
   stop_fixture();

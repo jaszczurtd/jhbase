@@ -4,6 +4,7 @@
 #endif
 #endif
 #include "jb/file.h"
+#include "file_internal.h"
 #include "jb/utf8.h"
 #include "jb/vector.h"
 #include "support.h"
@@ -728,13 +729,16 @@ extern "C" const char *jb_temp_dir_path(const jb_temp_dir_t *directory) {
   return directory == nullptr ? nullptr : directory->text.c_str();
 }
 
+extern "C" void jb_temp_dir_forget(jb_temp_dir_t **directory) {
+  delete *directory;
+  *directory = nullptr;
+}
+
 extern "C" hal_status_t jb_temp_dir_remove(jb_temp_dir_t **directory) {
   if (directory == nullptr || *directory == nullptr)
     return HAL_OK;
   const auto status = boundary([&] { fs::remove_all((*directory)->path); });
-  if (status == HAL_OK) {
-    delete *directory;
-    *directory = nullptr;
-  }
+  if (status == HAL_OK)
+    jb_temp_dir_forget(directory);
   return status;
 }

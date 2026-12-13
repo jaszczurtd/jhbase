@@ -29,7 +29,8 @@ allocation symbols. Windows also tests both module settings per architecture.
 
 Required system tools are CMake, Ninja, GCC/G++, Clang/Clang++ 18 with
 libFuzzer, Valgrind, arm-none-eabi GCC/G++ with newlib and libstdc++, binutils, Java, clang-format, ripgrep,
-curl, unzip, tar and Git. Unity, cppcheck, PMD, the RISC-V and Xtensa
+curl, tar, Git, the OpenSSL development package and the system CA certificates.
+Unity, cppcheck, PMD, the RISC-V and Xtensa
 toolchains and the oldest supported CMake are pinned in `third_party/*_version.conf` and installed below `.build/tools` by
 `./scripts/ensure_tools.sh`, which verifies revisions and SHA-256 sums.
 The gate only checks that they are present; `--tools-root` or
@@ -56,9 +57,11 @@ Prepare the pinned dependencies, then run the complete Linux gate:
 ./runalltests.sh --stage host -j4
 ```
 
-`--prepare --stage NAME` fetches only the pinned dependencies for that stage.
-The test run verifies the installed dependencies and stops with a repair
-command if one is missing or modified. Tools and comparison sources go below
+`--prepare --stage NAME` builds the native installer with its pinned libarchive,
+zlib and curl dependencies and prepares the tools needed by the stage.
+The test runner builds an offline verifier from the checkout being tested,
+checks the selected tools without modifying them and gives a repair command
+when a tool is missing or modified. Tools and comparison sources go below
 `.build`. The managed libraries and Unicode corpus use their ignored source and
 fixture directories. `JHBASE_COMPARISON_ROOT` selects the comparison cache for
 preparation and tests. See [dependencies](dependencies.md) and

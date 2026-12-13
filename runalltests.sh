@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Acceptance of the jhbase library on Linux. --prepare bootstraps the pinned
-# dependencies for the selected stages. Test runs only check dependencies.
+# dependencies for the selected stages. Test runs build an offline verifier.
 set -euo pipefail
 
 JB_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -111,7 +111,7 @@ if ((JB_PREPARE)); then
   exit 0
 fi
 if ((${#jb_tools_needed[@]})); then
-  "${JB_ROOT}/scripts/ensure_tools.sh" --check --tools-root "$JB_TOOLS" "${jb_tools_needed[@]}"
+  "${JB_ROOT}/scripts/ensure_tools.sh" --check --tools-root "$JB_TOOLS" -j "$JB_JOBS" "${jb_tools_needed[@]}"
 fi
 # shellcheck source=/dev/null
 source "${JB_ROOT}/third_party/pmd_version.conf"
@@ -130,7 +130,7 @@ configure() {
   cmake -S "$JB_ROOT" -B "$jb_dir" -G Ninja \
     "-DJHBASE_HAL_ROOT=${JB_HAL}" "-DJHBASE_UNITY_ROOT=${JB_UNITY}" -DCMAKE_BUILD_TYPE=Release \
     -DBUILD_TESTING=ON -DJHBASE_LTO=OFF -DJHBASE_SANITIZERS=OFF -DJHBASE_UNICODE=OFF -DJHBASE_HOST=ON \
-    -DJHBASE_ARCHIVE=ON -DJHBASE_DOWNLOAD=ON \
+    -DJHBASE_ARCHIVE=ON -DJHBASE_DOWNLOAD=ON -DJHBASE_INSTALLER=ON \
     -DJHBASE_FUZZ=OFF -DJHBASE_COMPARE=OFF \
     -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ \
     -DCMAKE_C_FLAGS= -DCMAKE_CXX_FLAGS= "$@"
@@ -207,6 +207,10 @@ memcheck() {
     --errors-for-leak-kinds=all "${JB_GATE}/memcheck/test_filesystem" "${JB_GATE}/memcheck/filesystem-files"
   valgrind --error-exitcode=99 --leak-check=full --show-leak-kinds=all \
     --errors-for-leak-kinds=all "${JB_GATE}/memcheck/test_archive" "${JB_GATE}/memcheck/archive-files"
+  for jb_test in test_installer test_installer_source; do
+    valgrind --error-exitcode=99 --leak-check=full --show-leak-kinds=all \
+      --errors-for-leak-kinds=all "${JB_GATE}/memcheck/${jb_test}" "${JB_GATE}/memcheck"
+  done
   # The openssl s_server children are not traced; the test process is.
   valgrind --error-exitcode=99 --leak-check=full --show-leak-kinds=all \
     --errors-for-leak-kinds=all "${JB_GATE}/memcheck/test_download" "${JB_GATE}/memcheck/download-files" \
@@ -302,7 +306,8 @@ clean() {
   "${jb_cmake}/cmake" -S "$jb_copy" -B "${jb_copy}/.build/host" -G Ninja \
     "-DJHBASE_HAL_ROOT=${JB_HAL}" "-DJHBASE_UNITY_ROOT=${JB_UNITY}" \
     -DCMAKE_BUILD_TYPE=Release -DJHBASE_LTO=ON -DJHBASE_UNICODE=ON -DJHBASE_HOST=ON \
-    -DJHBASE_ARCHIVE=ON -DJHBASE_DOWNLOAD=ON -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ \
+    -DJHBASE_ARCHIVE=ON -DJHBASE_DOWNLOAD=ON -DJHBASE_INSTALLER=ON \
+    -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ \
     -DCMAKE_C_FLAGS= -DCMAKE_CXX_FLAGS=
   "${jb_cmake}/cmake" --build "${jb_copy}/.build/host" -j "$JB_JOBS"
   "${jb_cmake}/ctest" --test-dir "${jb_copy}/.build/host" --output-on-failure \
@@ -320,7 +325,7 @@ analysis() {
     "-I${JB_ROOT}/third_party/utf8proc" -DUTF8PROC_STATIC \
     "-I${JB_ROOT}/third_party/libarchive/libarchive" -DLIBARCHIVE_STATIC \
     "-I${JB_ROOT}/third_party/curl/include" -DCURL_STATICLIB \
-    "${JB_ROOT}"/src/*.c "${JB_ROOT}"/src/host/*.c
+    "${JB_ROOT}"/src/*.c "${JB_ROOT}"/src/host/*.c "${JB_ROOT}"/tools/*.c
   "${JB_TOOLS}/cppcheck/bin/cppcheck" \
     --enable=warning,style,performance,portability --error-exitcode=1 \
     --std=c++17 --language=c++ "-I${JB_ROOT}/include" "${JB_ROOT}"/src/host/*.cpp
@@ -334,7 +339,8 @@ quality() {
   "${JB_ROOT}/tests/check_hooks.sh"
   clang-format --dry-run --Werror "${JB_ROOT}"/include/jb/*.h \
     "${JB_ROOT}"/src/*.[ch] "${JB_ROOT}"/tests/*.c "${JB_ROOT}"/tests/*.h \
-    "${JB_ROOT}"/tests/*.cpp "${JB_ROOT}"/src/host/*.[ch] "${JB_ROOT}"/src/host/*.cpp "${JB_ROOT}"/examples/*.c
+    "${JB_ROOT}"/tests/*.cpp "${JB_ROOT}"/src/host/*.[ch] "${JB_ROOT}"/src/host/*.cpp \
+    "${JB_ROOT}"/examples/*.c "${JB_ROOT}"/tools/*.[ch]
   cmake "-DJB_SOURCE=${JB_ROOT}" -P "${JB_ROOT}/tests/check_source.cmake"
   if git -C "$JB_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     git -C "$JB_ROOT" diff --check
@@ -344,7 +350,8 @@ quality() {
   printf '%s\n' "${JB_ROOT}"/tests/*.[ch] "${JB_ROOT}"/tests/*.cpp \
     "${JB_ROOT}"/examples/*.c > "${JB_GATE}/test-sources.txt"
   "$jb_pmd" cpd --minimum-tokens 100 --language cpp --dir "${JB_ROOT}/src" \
-    --dir "${JB_ROOT}/include" --format text --report-file "${JB_GATE}/production-cpd.txt"
+    --dir "${JB_ROOT}/include" --dir "${JB_ROOT}/tools" \
+    --format text --report-file "${JB_GATE}/production-cpd.txt"
   "$jb_pmd" cpd --minimum-tokens 100 --language cpp --file-list "${JB_GATE}/test-sources.txt" \
     --format text --report-file "${JB_GATE}/tests-cpd.txt"
 }

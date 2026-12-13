@@ -149,6 +149,28 @@ statyczne libcurl je linkuje. curl używa
 [licencji curl](https://github.com/curl/curl/blob/3163ec065643ba20709f190111f42c3e1fe95273/COPYING)
 w stylu MIT. Nowsze libcurl trafia do programu dopiero po ponownym linkowaniu.
 
+## Opcjonalny instalator hostowy
+
+`JHBASE_INSTALLER=ON` wymaga włączenia modułów hosta, archiwów i pobierania.
+Eksportuje `jb::installer`. Samodzielny build tworzy również program
+`jb_install_tools` w podkatalogu `bin` katalogu buildu.
+
+[`jb/installer_source.h`](../../include/jb/installer_source.h) czyta dosłowne
+piny `KEY=VALUE`, rozpoznaje format archiwum po ścieżce URL HTTPS i sprawdza
+SHA-256 pliku z cache lub pobranego pliku przed udostępnieniem go odbiorcy.
+Trzyma blokadę wpisu cache do powrotu callbacka. Instalator narzędzi
+rozpakowuje ZIP i tar.gz przez `jb::archive`. Przypięte archiwum tar.xz
+Xtensy rozpakowuje w prywatnym katalogu za pomocą `cmake -E tar`.
+
+[`jb/installer.h`](../../include/jb/installer.h) przygotowuje i sprawdza
+instalację pod blokadą katalogu docelowego. Publikuje kompletne drzewo
+i potrafi odzyskać poprzednią wersję po przerwaniu aktualizacji. Tryb
+sprawdzania odczytuje katalog i znacznik bez zapisu i blokady. Podczas
+wymiany katalogu czytelnik działający poza blokadą może przez chwilę nie
+widzieć katalogu docelowego.
+Kolejna instalacja sprząta prywatny katalog roboczy związany z tym samym
+celem albo wpisem archiwum w cache.
+
 ## Buforowy zapis Ryu
 
 Niezmieniony podzbiór w [third_party/ryu](../../third_party/ryu/version.json)
@@ -193,10 +215,23 @@ i osobne kontrole Windows opisują [testy](testing.md) oraz
 [przygotowanie Windows](windows.md).
 
 Unity, cppcheck, PMD, toolchainy RISC-V i Xtensa oraz najstarszy obsługiwany
-CMake mają piny w plikach
-`*_version.conf` w [third_party](../../third_party), a
-[ensure_tools.sh](../../scripts/ensure_tools.sh) pobiera je, weryfikuje
-i buduje w `.build/tools`. Dla Unity, cppcheck, PMD, toolchainu RISC-V
+CMake mają piny w plikach `*_version.conf` w [third_party](../../third_party).
+Natywny instalator pobiera je, weryfikuje i buduje w `.build/tools`.
+Uruchom [ensure_tools.sh](../../scripts/ensure_tools.sh) na Linuksie lub
+[ensure_tools.ps1](../../scripts/ensure_tools.ps1) na Windows. Oba tryby
+wymagają Git, CMake i kompilatora C/C++ dla hosta, a na Linuksie także Ninja.
+Do instalacji na Linuksie potrzebne są pakiet deweloperski OpenSSL i systemowe
+certyfikaty CA. Instalator przygotowuje przypięte źródła libarchive, zlib i curl,
+po czym buduje `jb_install_tools` w `.build` bieżącego checkoutu. `--check`
+buduje w tym checkoutcie weryfikator wyłącznie ze źródeł C/C++ i sprawdza
+zainstalowane narzędzia oraz ich piny offline. Worktree mogą sprawdzać ten
+sam katalog narzędzi własnymi weryfikatorami.
+
+Pobieranie archiwów uwzględnia `https_proxy` i `no_proxy` oraz ich warianty
+pisane wielkimi literami. Instalator czeka 30 sekund na połączenie i może
+ponowić transfer, który przez dwie minuty stoi w miejscu.
+
+Dla Unity, cppcheck, PMD, toolchainu RISC-V
 i najstarszego obsługiwanego CMake te
 pliki są jedynymi pinami: JaszczurHAL czyta je ze swojego przypiętego
 checkoutu jhbase zamiast trzymać kopie, więc obie bramki używają jednej

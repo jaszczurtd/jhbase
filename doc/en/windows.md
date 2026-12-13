@@ -77,6 +77,13 @@ loads the Visual Studio developer-shell module itself.
 
 ## Run the tests
 
+For an existing checkout, prepare the dependencies from PowerShell:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\ensure_tools.ps1 unity utf8proc unicode-test libarchive zlib curl
+powershell -NoProfile -ExecutionPolicy Bypass -File .\runalltests.ps1
+```
+
 Prepare the bundle on Linux from the reviewed source snapshot. It needs the
 HAL checkout selected by `JHBASE_HAL_ROOT` (default `../JaszczurHAL`) and six
 dependencies: Unity, utf8proc, libarchive, zlib, curl, and the Unicode normalization

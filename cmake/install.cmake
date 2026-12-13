@@ -108,4 +108,10 @@ if(JHBASE_INSTALL_LIBRARY)
             DESTINATION "${CMAKE_INSTALL_DATADIR}/jhbase/licenses/curl"
             COMPONENT jhbase_library)
   endif()
+  if(JHBASE_INSTALLER)
+    install(TARGETS jb_installer EXPORT jhbaseInstallerTargets
+            ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT jhbase_library)
+    install(EXPORT jhbaseInstallerTargets NAMESPACE jb:: DESTINATION "${jb_cmake_dir}"
+            COMPONENT jhbase_library)
+  endif()
 endif()

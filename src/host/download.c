@@ -32,6 +32,12 @@ typedef pthread_cond_t jd_cond_t;
 enum { JD_POLL_MS = 50, JD_STOP_GRACE_MS = 2 * JD_POLL_MS };
 JB_STATIC_ASSERT(sizeof(curl_off_t) == sizeof(int64_t), "jb requires a 64-bit curl_off_t");
 
+typedef struct {
+  uint64_t deadline; /* UINT64_MAX when only inactivity limits the transfer. */
+  uint32_t idle_timeout_ms;
+  bool environment_proxy;
+} jd_limits_t;
+
 /* One attempt. libcurl runs it on a worker thread, because Schannel verifies
  * certificates and fetches CRLs in blocking calls that no libcurl option
  * limits. The calling thread keeps the callbacks and the limits; when it gives
@@ -41,7 +47,7 @@ typedef struct {
   jd_cond_t changed;
   unsigned refs; /* the caller and the worker */
   bool stop, done, abandoned, connected, overflow;
-  uint64_t bytes, expected, retry_after_ms;
+  uint64_t bytes, expected, retry_after_ms, last_activity_ms;
   CURLcode code;
   long http, proxy;
   hal_status_t write_status;
@@ -50,6 +56,7 @@ typedef struct {
   CURL *handle;
   jb_file_writer_t *writer;
   uint64_t max_bytes;
+  bool watch_activity;
   char error[CURL_ERROR_SIZE];
 } jd_job_t;
 
@@ -195,6 +202,8 @@ static size_t jd_write(char *data, size_t size, size_t count, void *context) {
   uint64_t stored = 0;
   (void)jb_file_writer_size(job->writer, &stored);
   jd_lock(&job->lock);
+  if (job->watch_activity && stored > job->bytes)
+    job->last_activity_ms = jd_now_ms();
   job->bytes = stored;
   if (status != HAL_OK)
     job->write_status = status;
@@ -209,6 +218,11 @@ static size_t jd_write(char *data, size_t size, size_t count, void *context) {
 static size_t jd_header(char *data, size_t size, size_t count, void *context) {
   jd_job_t *job = context;
   const size_t length = size * count;
+  if (job->watch_activity && length != 0u) {
+    jd_lock(&job->lock);
+    job->last_activity_ms = jd_now_ms();
+    jd_unlock(&job->lock);
+  }
   if (length == 0u || length > 2u || (data[0] != '\r' && data[0] != '\n'))
     return length;
   long code = 0;
@@ -239,9 +253,11 @@ static CURLcode jd_pointer(CURL *handle, CURLoption option, void *value, CURLcod
 }
 
 static CURLcode jd_configure(jd_job_t *job, const char *url, const jb_download_options_t *options,
-                             uint64_t remaining_ms) {
+                             uint64_t remaining_ms, bool environment_proxy) {
   CURL *handle = job->handle;
-  CURLcode code = curl_easy_setopt(handle, CURLOPT_ERRORBUFFER, job->error);
+  /* The error buffer can quote a malformed proxy URL including credentials. */
+  CURLcode code =
+      environment_proxy ? CURLE_OK : curl_easy_setopt(handle, CURLOPT_ERRORBUFFER, job->error);
   code = jd_text(handle, CURLOPT_URL, url, code);
   code = jd_text(handle, CURLOPT_PROTOCOLS_STR, "https", code);
   code = jd_text(handle, CURLOPT_REDIR_PROTOCOLS_STR, "https", code);
@@ -254,16 +270,19 @@ static CURLcode jd_configure(jd_job_t *job, const char *url, const jb_download_o
   /* libcurl also ends the connection phase at the total limit. */
   code =
       jd_long(handle, CURLOPT_CONNECTTIMEOUT_MS, jd_long_value(options->connect_timeout_ms), code);
-  code = jd_long(handle, CURLOPT_TIMEOUT_MS, jd_long_value(remaining_ms), code);
+  if (remaining_ms != 0u)
+    code = jd_long(handle, CURLOPT_TIMEOUT_MS, jd_long_value(remaining_ms), code);
   /* An empty proxy disables the proxy environment variables; an empty no-proxy
    * list makes an explicit proxy apply to every host, whatever no_proxy says. */
-  code = jd_text(handle, CURLOPT_PROXY, options->proxy != NULL ? options->proxy : "", code);
+  if (!environment_proxy)
+    code = jd_text(handle, CURLOPT_PROXY, options->proxy != NULL ? options->proxy : "", code);
   if (options->proxy != NULL) {
     /* Credentials in the proxy URL use libcurl's default, Basic; the build
      * has no other HTTP authentication method. */
     code = jd_text(handle, CURLOPT_NOPROXY, "", code);
-    code = jd_long(handle, CURLOPT_SUPPRESS_CONNECT_HEADERS, 1L, code);
   }
+  if (environment_proxy || options->proxy != NULL)
+    code = jd_long(handle, CURLOPT_SUPPRESS_CONNECT_HEADERS, 1L, code);
   if (options->ca_file != NULL) {
     /* The bundle replaces the system store, including the Linux CA directory,
      * for the server and for an https proxy. */
@@ -303,8 +322,11 @@ static void jd_note_progress(jd_job_t *job) {
   jd_lock(&job->lock);
   if (expected > 0)
     job->expected = (uint64_t)expected;
-  if (connected > 0)
+  if (connected > 0 && !job->connected) {
     job->connected = true;
+    if (job->watch_activity && job->last_activity_ms == 0u)
+      job->last_activity_ms = jd_now_ms();
+  }
   jd_unlock(&job->lock);
 }
 
@@ -590,14 +612,14 @@ static hal_status_t jd_discard(jd_job_t *job, hal_status_t status) {
 }
 
 /* Watch the worker on the calling thread: report progress, poll cancellation
- * and enforce the deadline and the connection limit. A stop request gives the
+ * and enforce the time limits. A stop request gives the
  * worker a short grace to end; then HAL_OK means the worker is done and the
  * writer is the caller's again, with stopped naming the request if any.
  * A worker held longer by a blocking system call is abandoned, and the
  * returned status says why. */
 static hal_status_t jd_watch(jd_job_t *job, const jb_download_options_t *options, uint32_t attempt,
-                             uint64_t started, uint64_t deadline, jb_download_result_t *result,
-                             hal_status_t *stopped, bool *transient) {
+                             uint64_t started, const jd_limits_t *limits,
+                             jb_download_result_t *result, hal_status_t *stopped, bool *transient) {
   /* libcurl's own connection limit gets a short lead before the caller's. */
   const uint64_t connect_limit = (uint64_t)options->connect_timeout_ms + 2u * JD_POLL_MS;
   uint64_t reported_bytes = 0, reported_expected = 0;
@@ -606,7 +628,7 @@ static hal_status_t jd_watch(jd_job_t *job, const jb_download_options_t *options
     jd_lock(&job->lock);
     if (!job->done)
       jd_wait_for(&job->changed, &job->lock, JD_POLL_MS);
-    const bool done = job->done, connected = job->connected;
+    const bool done = job->done;
     const uint64_t bytes = job->bytes, expected = job->expected;
     jd_unlock(&job->lock);
     result->bytes = bytes;
@@ -617,17 +639,25 @@ static hal_status_t jd_watch(jd_job_t *job, const jb_download_options_t *options
     }
     if (done)
       return HAL_OK;
-    const uint64_t now = jd_now_ms();
-    if (jd_canceled(options))
-      *stopped = HAL_ECANCELED;
-    else if (now >= deadline || (!connected && now - started >= connect_limit))
-      *stopped = HAL_ETIMEOUT;
-    else
-      continue;
-    /* Only a connection limit leaves time for another attempt. */
-    *transient = *stopped == HAL_ETIMEOUT && now < deadline;
-    const uint64_t until = now + JD_STOP_GRACE_MS;
+    const bool canceled = jd_canceled(options);
     jd_lock(&job->lock);
+    if (job->done) {
+      jd_unlock(&job->lock);
+      return HAL_OK;
+    }
+    const uint64_t now = jd_now_ms();
+    const uint64_t active = job->last_activity_ms;
+    const bool idle = active != 0u && now - active >= limits->idle_timeout_ms;
+    if (canceled)
+      *stopped = HAL_ECANCELED;
+    else if (now >= limits->deadline || idle || (!job->connected && now - started >= connect_limit))
+      *stopped = HAL_ETIMEOUT;
+    else {
+      jd_unlock(&job->lock);
+      continue;
+    }
+    *transient = *stopped == HAL_ETIMEOUT && now < limits->deadline;
+    const uint64_t until = now + JD_STOP_GRACE_MS;
     job->stop = true;
     for (uint64_t current = now; !job->done && current < until; current = jd_now_ms())
       jd_wait_for(&job->changed, &job->lock, (uint32_t)(until - current));
@@ -647,11 +677,13 @@ static hal_status_t jd_watch(jd_job_t *job, const jb_download_options_t *options
 /* One transfer into a new temporary file; publishes it on success. */
 static hal_status_t jd_attempt(const char *url, const char *destination,
                                const jb_download_options_t *options, uint32_t attempt,
-                               uint64_t deadline, jb_download_result_t *result, bool *transient,
-                               uint64_t *retry_after_ms) {
+                               const jd_limits_t *limits, jb_download_result_t *result,
+                               bool *transient, uint64_t *retry_after_ms) {
   *transient = false;
   *retry_after_ms = 0u;
   const uint64_t started = jd_now_ms();
+  if (started >= limits->deadline)
+    return jd_fail(result, HAL_ETIMEOUT, "the time budget ended before another attempt");
   jd_job_t *job = calloc(1u, sizeof(*job));
   if (job == NULL || !jd_job_init(job)) {
     free(job);
@@ -660,13 +692,15 @@ static hal_status_t jd_attempt(const char *url, const char *destination,
   job->refs = 2u;
   job->write_status = HAL_OK;
   job->max_bytes = options->max_bytes;
+  job->watch_activity = limits->idle_timeout_ms != 0u;
   job->handle = curl_easy_init();
   if (job->handle == NULL)
     return jd_discard(job, jd_fail(result, HAL_ENOMEM, "cannot create a transfer"));
   hal_status_t status = jb_file_writer_begin(destination, options->max_bytes, &job->writer);
   if (status != HAL_OK)
     return jd_discard(job, jd_fail(result, status, "cannot create the destination file"));
-  const CURLcode configured = jd_configure(job, url, options, deadline - started);
+  const uint64_t remaining = limits->deadline == UINT64_MAX ? 0u : limits->deadline - started;
+  const CURLcode configured = jd_configure(job, url, options, remaining, limits->environment_proxy);
   if (configured != CURLE_OK) {
     result->transfer_error = (int32_t)configured;
     return jd_discard(
@@ -677,7 +711,7 @@ static hal_status_t jd_attempt(const char *url, const char *destination,
     return jd_discard(job, jd_fail(result, HAL_EAGAIN, "cannot start a transfer thread"));
   hal_status_t stopped = HAL_OK;
   bool stop_transient = false;
-  status = jd_watch(job, options, attempt, started, deadline, result, &stopped, &stop_transient);
+  status = jd_watch(job, options, attempt, started, limits, result, &stopped, &stop_transient);
   if (status != HAL_OK) {
     *transient = stop_transient;
     jd_job_release(job);
@@ -738,39 +772,49 @@ static bool jd_delay(const jb_download_options_t *options, uint64_t delay_ms) {
   }
 }
 
-hal_status_t jb_download_file(const char *url, const char *destination,
-                              const jb_download_options_t *options, jb_download_result_t *result) {
+hal_status_t jb_download_file_with_policy(const char *url, const char *destination,
+                                          const jb_download_options_t *options,
+                                          const jb_download_policy_t *policy,
+                                          jb_download_result_t *result) {
   if (result == NULL)
     return HAL_EINVAL;
   memset(result, 0, sizeof(*result));
+  const uint32_t idle_timeout = policy != NULL ? policy->idle_timeout_ms : 0u;
   if (url == NULL || destination == NULL || options == NULL || options->connect_timeout_ms == 0u ||
-      options->timeout_ms == 0u || options->max_attempts == 0u)
+      (options->timeout_ms == 0u && idle_timeout == 0u) || options->max_attempts == 0u)
     return jd_fail(result, HAL_EINVAL, "invalid arguments");
   hal_status_t status = jd_check_urls(url, options->proxy, result);
   if (status != HAL_OK)
     return status;
-  const uint64_t deadline = jd_now_ms() + options->timeout_ms;
+  const jd_limits_t limits = {
+      .deadline = options->timeout_ms != 0u ? jd_now_ms() + options->timeout_ms : UINT64_MAX,
+      .idle_timeout_ms = idle_timeout,
+      .environment_proxy =
+          policy != NULL && policy->use_proxy_environment && options->proxy == NULL};
   for (uint32_t attempt = 1u;; ++attempt) {
     memset(result->message, 0, sizeof(result->message));
     bool transient = false;
     uint64_t retry_after_ms = 0u;
     if (jd_canceled(options))
       return jd_fail(result, HAL_ECANCELED, "canceled");
-    /* A retry delay ends before the deadline, but sleeping may overshoot it. */
-    if (jd_now_ms() >= deadline)
-      return jd_fail(result, HAL_ETIMEOUT, "the time budget ended before another attempt");
-    status = jd_attempt(url, destination, options, attempt, deadline, result, &transient,
+    status = jd_attempt(url, destination, options, attempt, &limits, result, &transient,
                         &retry_after_ms);
     if (status == HAL_OK || !transient || attempt == options->max_attempts)
       return status;
     const uint64_t delay =
         retry_after_ms > options->retry_delay_ms ? retry_after_ms : options->retry_delay_ms;
     const uint64_t now = jd_now_ms();
-    if (now >= deadline || delay >= deadline - now)
+    if (limits.deadline == UINT64_MAX ? delay > idle_timeout
+                                      : now >= limits.deadline || delay >= limits.deadline - now)
       return status;
     if (!jd_delay(options, delay))
       return jd_fail(result, HAL_ECANCELED, "canceled before another attempt");
   }
+}
+
+hal_status_t jb_download_file(const char *url, const char *destination,
+                              const jb_download_options_t *options, jb_download_result_t *result) {
+  return jb_download_file_with_policy(url, destination, options, NULL, result);
 }
 
 hal_status_t jb_download_info(jb_download_info_t *out) {

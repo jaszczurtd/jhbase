@@ -14,8 +14,10 @@ used by JaszczurHAL. Its [byte-order helpers and SHA-256 core](doc/en/bytes.md)
 are also used by HAL, which builds the core into its firmware libraries.
 The library does not configure or link HAL.
 
-Build with CMake 3.22 or later and a C11/C++17 compiler, after
-`./scripts/ensure_tools.sh unity`:
+Build with CMake 3.22 or later and a C11/C++17 compiler. Prepare Unity with
+`./scripts/ensure_tools.sh unity` on Linux or
+`powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\ensure_tools.ps1 unity`
+on Windows.
 
 ```sh
 cmake -S . -B .build/host -G Ninja -DCMAKE_BUILD_TYPE=Release

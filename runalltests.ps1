@@ -19,7 +19,7 @@ function Invoke-Checked {
 
 $hal = (Resolve-Path -LiteralPath $HalRoot).Path
 # The pinned Unity sources come from the transfer bundle's tools directory or
-# from scripts/ensure_tools.sh on a machine with Bash; nothing is downloaded here.
+# from scripts/ensure_tools.ps1; nothing is downloaded here.
 if (-not (Test-Path -LiteralPath (Join-Path $ToolsRoot 'Unity/src/unity.c'))) {
     throw "Pinned Unity is missing below $ToolsRoot; pass -ToolsRoot to the bundle's tools directory."
 }
@@ -47,7 +47,7 @@ foreach ($arch in $Architecture) {
         Invoke-Checked 'cmake' @('-S', $PSScriptRoot, '-B', $build,
             '-G', 'Visual Studio 17 2022', '-A', $arch, "-DJHBASE_HAL_ROOT=$hal",
             "-DJHBASE_TOOLS_ROOT=$tools", "-DJHBASE_UNICODE=$unicode", '-DJHBASE_HOST=ON',
-            '-DJHBASE_ARCHIVE=ON', '-DJHBASE_DOWNLOAD=ON')
+            '-DJHBASE_ARCHIVE=ON', '-DJHBASE_DOWNLOAD=ON', '-DJHBASE_INSTALLER=ON')
         Invoke-Checked 'cmake' @('--build', $build, '--config', 'Release', '--parallel', "$Jobs")
         Invoke-Checked 'ctest' @('--test-dir', $build, '-C', 'Release', '--output-on-failure',
             '--output-junit', (Join-Path $build 'ctest.xml'))

@@ -23,7 +23,8 @@ flag maszynowych firmware swojej platformy.
 
 Potrzebne narzędzia systemowe to CMake, Ninja, GCC/G++, Clang/Clang++ 18
 z libFuzzer, Valgrind, arm-none-eabi GCC/G++ z newlib i libstdc++, binutils, Java, clang-format, ripgrep,
-curl, unzip, tar i Git. Unity, cppcheck, PMD, toolchainy RISC-V i Xtensa
+curl, tar, Git, pakiet deweloperski OpenSSL oraz systemowe certyfikaty CA.
+Unity, cppcheck, PMD, toolchainy RISC-V i Xtensa
 oraz najstarszy obsługiwany CMake są przypięte w `third_party/*_version.conf`; `./scripts/ensure_tools.sh` instaluje je
 w `.build/tools`, sprawdzając rewizje i sumy SHA-256. Bramka tylko sprawdza
 ich obecność; `--tools-root` albo `JHBASE_TOOLS_ROOT` wskazuje inne miejsce.
@@ -50,9 +51,11 @@ Przygotuj raz źródła porównania, a potem uruchom pełną bramkę Linuksa:
 ./runalltests.sh --stage host -j4
 ```
 
-`--prepare --stage NAME` pobiera przypięte zależności wybranego etapu.
-Przebieg testów sprawdza istniejące zależności i podaje polecenie naprawy,
-jeśli którejś brakuje lub została zmieniona. Narzędzia i źródła porównania
+`--prepare --stage NAME` buduje natywny instalator z przypiętymi bibliotekami
+libarchive, zlib i curl oraz przygotowuje narzędzia wybranego etapu. Runner
+testów buduje weryfikator offline ze sprawdzanego checkoutu, odczytuje stan
+narzędzi i podaje polecenie naprawy, jeśli któregoś brakuje lub zostało
+zmienione. Narzędzia i źródła porównania
 trafiają do `.build`. Biblioteki i dane zgodności Unicode trafiają do
 ignorowanych katalogów źródeł i fixture. `JHBASE_COMPARISON_ROOT` wskazuje
 cache porównania na etapie przygotowania i testów. Zobacz
