@@ -87,9 +87,9 @@ Zapis tworzy brakujące katalogi nadrzędne i osobny plik tymczasowy obok celu.
 Przed podmianą zapisuje wszystkie bajty, wykonuje flush i zamyka plik.
 POSIX wykonuje też flush katalogu nadrzędnego; Windows używa `FlushFileBuffers`
 i `MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH)`. Błąd usuwa plik tymczasowy.
-Nowy plik POSIX ma prywatne uprawnienia; podmiana zwykłego pliku zachowuje
-jego bity rwx. Końcowy symlink, reparse point lub cel innego rodzaju jest
-odrzucany. Katalogi nadrzędne mogą prowadzić przez istniejące linki, więc API
+Nowy plik POSIX dostaje tryb `0666` ograniczony przez umask. Podmiana
+zwykłego pliku zachowuje jego bity rwx. Końcowy symlink, reparse point lub
+cel innego rodzaju jest odrzucany. Katalogi nadrzędne mogą prowadzić przez istniejące linki, więc API
 nie ogranicza niezaufanych ścieżek do jednego katalogu.
 
 `jb_file_write_atomic_mode(path, data, length, check_only, mode, changed)`
@@ -204,7 +204,8 @@ dopisanie, zanim którykolwiek jego bajt trafi do pliku.
 mtime celu przy identycznej zawartości. W przeciwnym razie korzysta z tych samych
 helperów publikacji i trwałości co `jb_file_write_atomic`, także do zachowania
 uprawnień POSIX. Bity rwx istniejącego celu są odczytywane i stosowane przy
-`begin`; późniejsza zmiana uprawnień celu nie jest kopiowana przy commit.
+`begin`. Gdy plik docelowy jeszcze nie istnieje, plik tymczasowy żąda trybu
+`0600` ograniczonego przez umask.
 `jb_file_writer_abort` zamyka i usuwa plik tymczasowy bez publikacji. Obie operacje zwalniają i zerują poprawnego właściciela także przy
 błędzie OS; niepoprawne argumenty commit pozostawiają właściciela. Błąd sprzątania
 może pozostawić plik tymczasowy na dysku. Może go pozostawić również śmierć procesu.

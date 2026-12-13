@@ -292,8 +292,16 @@ static void test_invalid_arguments_and_nonregular_destinations() {
 static void test_links_permissions_and_failed_publication() {
   const fs::path destination = root / "protected.json";
   const std::string path = destination.u8string();
-  bool changed;
-  TEST_ASSERT_EQUAL(HAL_OK, jb_file_write_atomic(path.c_str(), "old", 3, false, &changed));
+  bool changed = false;
+#ifndef _WIN32
+  const mode_t original_mask = ::umask(0002);
+#endif
+  const hal_status_t created = jb_file_write_atomic(path.c_str(), "old", 3, false, &changed);
+#ifndef _WIN32
+  ::umask(original_mask);
+#endif
+  TEST_ASSERT_EQUAL(HAL_OK, created);
+  TEST_ASSERT_TRUE(changed);
 #ifdef _WIN32
   HANDLE held = CreateFileW(destination.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
                             OPEN_EXISTING, 0, nullptr);
@@ -314,9 +322,11 @@ static void test_links_permissions_and_failed_publication() {
                     jb_file_write_atomic_mode(path.c_str(), "old", 3, false, 0644, &changed));
   TEST_ASSERT_FALSE(changed);
 #else
+  struct stat info;
+  TEST_ASSERT_EQUAL(0, ::stat(destination.c_str(), &info));
+  TEST_ASSERT_EQUAL(0664, info.st_mode & 0777);
   TEST_ASSERT_EQUAL(0, ::chmod(destination.c_str(), 0640));
   TEST_ASSERT_EQUAL(HAL_OK, jb_file_write_atomic(path.c_str(), "new", 3, false, &changed));
-  struct stat info;
   TEST_ASSERT_EQUAL(0, ::stat(destination.c_str(), &info));
   TEST_ASSERT_EQUAL(0640, info.st_mode & 0777);
   // A requested mode is exact whatever the umask, replaces kept bits and is

@@ -52,7 +52,7 @@ void jb_file_release(jb_file_data_t *data);
  * A unique sibling temporary file is flushed and closed before replacement,
  * then removed on failure. POSIX also fsyncs the parent directory. Windows
  * uses FlushFileBuffers and MoveFileExW with REPLACE_EXISTING/WRITE_THROUGH.
- * New files use private permissions on POSIX; replacements preserve rwx bits.
+ * New POSIX files request mode 0666 subject to umask; replacements preserve rwx bits.
  * Existing content retains mtime when identical. Concurrent writers use
  * last successful replacement wins; concurrent external edits are not locked.
  * On error changed is unchanged, except a POSIX directory flush failure after
@@ -93,6 +93,7 @@ typedef struct jb_temp_dir jb_temp_dir_t;
  * handles are not safe for concurrent calls. Abandonment/process death may
  * leave a temporary sibling; abort/commit are required for normal cleanup.
  * Existing POSIX rwx bits are sampled/copied at begin, not at commit.
+ * For a new destination, the temporary sibling requests mode 0600 subject to umask.
  */
 hal_status_t jb_file_writer_begin(const char *path, uint64_t max_bytes, jb_file_writer_t **out);
 

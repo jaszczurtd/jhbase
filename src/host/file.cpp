@@ -15,6 +15,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 #ifdef _WIN32
 #include <windows.h>
@@ -24,6 +25,7 @@
 #else
 #include <fcntl.h>
 #include <sys/file.h>
+#include <sys/random.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -116,13 +118,26 @@ struct temporary_file {
   }
 };
 
-#ifdef _WIN32
-std::wstring temporary_suffix() {
+fs::path::string_type temporary_suffix() {
   unsigned char random[16];
+#ifdef _WIN32
   if (BCryptGenRandom(nullptr, random, sizeof(random), BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0)
     throw failure{HAL_EIO};
   constexpr wchar_t hex[] = L"0123456789abcdef";
-  std::wstring result;
+#else
+  for (size_t used = 0; used < sizeof(random);) {
+    const ssize_t count = ::getrandom(random + used, sizeof(random) - used, 0);
+    if (count < 0 && errno == EINTR)
+      continue;
+    if (count < 0)
+      io_error();
+    if (count == 0)
+      throw failure{HAL_EIO};
+    used += static_cast<size_t>(count);
+  }
+  constexpr char hex[] = "0123456789abcdef";
+#endif
+  fs::path::string_type result;
   result.reserve(2 * sizeof(random));
   for (unsigned char byte : random) {
     result.push_back(hex[byte >> 4]);
@@ -130,15 +145,15 @@ std::wstring temporary_suffix() {
   }
   return result;
 }
-#endif
-
-void create_temporary(const fs::path &destination, temporary_file &temp) {
-#ifdef _WIN32
+void create_temporary(const fs::path &destination, temporary_file &temp, uint32_t creation_mode) {
   for (unsigned attempt = 0; attempt < 64; ++attempt) {
-    const auto name = destination.filename().wstring() + L".tmp-" + temporary_suffix();
-    const fs::path candidate = destination.parent_path() / name;
-    temp.path = candidate;
-    temp.file.value = CreateFileW(candidate.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+    auto candidate = destination;
+    candidate += ".tmp-";
+    candidate += temporary_suffix();
+    temp.path = std::move(candidate);
+#ifdef _WIN32
+    (void)creation_mode;
+    temp.file.value = CreateFileW(temp.path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
                                   CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (temp.file.value != INVALID_HANDLE_VALUE) {
       return;
@@ -149,23 +164,20 @@ void create_temporary(const fs::path &destination, temporary_file &temp) {
       SetLastError(error);
       io_error();
     }
+#else
+    temp.file.value = ::open(temp.path.c_str(), O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC,
+                             static_cast<mode_t>(creation_mode));
+    if (temp.file.value != -1)
+      return;
+    const int error = errno;
+    temp.path.clear();
+    if (error != EEXIST) {
+      errno = error;
+      io_error();
+    }
+#endif
   }
   throw failure{HAL_EEXIST};
-#else
-  std::string name = destination.string() + ".tmp-XXXXXX";
-  // Keep the generated name available if assigning the owned path fails.
-  std::vector<char> writable(name.begin(), name.end());
-  writable.push_back('\0');
-  temp.file.value = ::mkostemp(writable.data(), O_CLOEXEC);
-  if (temp.file.value == -1)
-    io_error();
-  try {
-    temp.path = writable.data();
-  } catch (...) {
-    ::unlink(writable.data());
-    throw;
-  }
-#endif
 }
 
 /* stored, when given, counts every byte the OS accepted, also before a failure. */
@@ -206,26 +218,30 @@ void flush_and_close(temporary_file &temp) {
     io_error();
 }
 
-/* A sibling temporary file for destination with the rwx bits of an existing
- * destination, or exactly *mode when the caller requests permission bits. */
+/* Preserve an existing file's rwx bits or use the requested mode. When
+ * neither applies, open creates the sibling with new_mode subject to umask. */
 void create_replacement(const fs::path &destination, temporary_file &temp,
-                        const uint32_t *mode = nullptr) {
+                        const uint32_t *mode = nullptr, uint32_t new_mode = 0600) {
   const fs::path parent = destination.has_parent_path() ? destination.parent_path() : fs::path(".");
   fs::create_directories(parent);
-  create_temporary(destination, temp);
 #ifndef _WIN32
-  struct stat info;
+  struct stat info {};
+  const bool exists = ::lstat(destination.c_str(), &info) == 0;
+  if (!exists && errno != ENOENT)
+    io_error();
+  if (exists && !S_ISREG(info.st_mode))
+    throw failure{HAL_ETYPE};
+  create_temporary(destination, temp, mode || exists ? 0600u : new_mode);
   if (mode != nullptr) {
     if (::fchmod(temp.file.value, static_cast<mode_t>(*mode)) != 0)
       io_error();
-  } else if (::stat(destination.c_str(), &info) == 0) {
+  } else if (exists) {
     if (::fchmod(temp.file.value, info.st_mode & 0777) != 0)
       io_error();
-  } else if (errno != ENOENT) {
-    io_error();
   }
 #else
   (void)mode;
+  create_temporary(destination, temp, new_mode);
 #endif
 }
 
@@ -480,7 +496,7 @@ hal_status_t write_atomic(const char *path, const void *data, size_t length, boo
       return;
     }
     temporary_file temp;
-    create_replacement(destination, temp, mode);
+    create_replacement(destination, temp, mode, 0666);
     write_bytes(temp.file, data, length);
     flush_and_close(temp);
     publish_temporary(temp, destination, changed);

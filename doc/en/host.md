@@ -85,8 +85,8 @@ A write creates missing parents, then an exclusive temporary sibling, writes
 all bytes, flushes and closes it before replacement. POSIX also flushes the
 parent directory; Windows uses `FlushFileBuffers` and
 `MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH)`. Failures remove the temporary
-file. New POSIX files have private permissions; replacing a regular file
-preserves its rwx permission bits. Final symlinks, reparse points and
+file. New POSIX files request mode `0666` subject to umask. Replacing a regular
+file preserves its rwx permission bits. Final symlinks, reparse points and
 nonregular destinations are rejected. Parent directories follow existing
 links, so this API does not confine untrusted paths to a directory.
 
@@ -200,7 +200,8 @@ before any of its bytes are written.
 preserves destination mtime when their contents match. Otherwise it uses the
 same publication and durability helpers as `jb_file_write_atomic`, including
 POSIX permission preservation. Existing rwx bits are sampled and applied at
-`begin`; a later permission change on the destination is not copied at commit. `jb_file_writer_abort` closes and deletes the
+`begin`. For a new destination, the sibling requests mode `0600` subject to
+umask. `jb_file_writer_abort` closes and deletes the
 sibling without publishing. Both consume and null a valid owner even on an OS
 error; invalid commit arguments leave ownership intact. An OS cleanup failure
 can leave the sibling on disk. Process death can also leave it behind.
