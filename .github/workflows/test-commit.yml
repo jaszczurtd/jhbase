@@ -82,8 +82,15 @@ jobs:
             analysis) packages+=(make) ;;
             quality) packages+=(clang-format default-jre-headless unzip) ;;
           esac
-          sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends "${packages[@]}"
+          # All stage packages come from Ubuntu. Keep runner image repositories
+          # for unrelated tools out of the stage's package sources.
+          apt_options=(
+            -o Acquire::Retries=3
+            -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources
+            -o Dir::Etc::sourceparts=-
+          )
+          sudo apt-get "${apt_options[@]}" update
+          sudo apt-get "${apt_options[@]}" install -y --no-install-recommends "${packages[@]}"
       - name: Prepare pinned dependencies
         run: |
           help=$(./runalltests.sh --help)
@@ -156,7 +163,7 @@ jobs:
           if (Test-Path -LiteralPath 'scripts/ensure_tools.ps1') {
             & './scripts/ensure_tools.ps1' -j4 @tools
           } else {
-            $git = (Get-Command git.exe -CommandType Application).Source
+            $git = (Get-Command git.exe -CommandType Application | Select-Object -First 1).Source
             $gitBash = Join-Path (Split-Path (Split-Path $git)) 'bin/bash.exe'
             & $gitBash './scripts/ensure_tools.sh' @tools
           }

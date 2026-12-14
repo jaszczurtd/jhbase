@@ -222,7 +222,7 @@ memcheck() {
 
 fuzz() {
   configure "${JB_GATE}/fuzz" -DBUILD_TESTING=OFF -DJHBASE_FUZZ=ON -DJHBASE_UNICODE=ON -DJHBASE_HOST=OFF \
-    -DJHBASE_ARCHIVE=OFF -DJHBASE_DOWNLOAD=OFF \
+    -DJHBASE_ARCHIVE=OFF -DJHBASE_DOWNLOAD=OFF -DJHBASE_INSTALLER=OFF \
     -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18
   for jb_fuzzer in json numbers writer; do
     mkdir -p "${JB_GATE}/fuzz/${jb_fuzzer}/corpus" "${JB_GATE}/fuzz/${jb_fuzzer}/artifacts"
@@ -280,7 +280,7 @@ freestanding() {
 comparison() {
   local jb_reference="${JHBASE_COMPARISON_ROOT:-${JB_ROOT}/.build/comparison}"
   configure "${JB_GATE}/comparison" -DBUILD_TESTING=OFF -DJHBASE_COMPARE=ON -DJHBASE_HOST=OFF \
-    -DJHBASE_ARCHIVE=OFF -DJHBASE_DOWNLOAD=OFF \
+    -DJHBASE_ARCHIVE=OFF -DJHBASE_DOWNLOAD=OFF -DJHBASE_INSTALLER=OFF \
     -DJHBASE_SANITIZERS=ON -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 \
     "-DJHBASE_COREJSON_ROOT=${jb_reference}/coreJSON" "-DJHBASE_YYJSON_ROOT=${jb_reference}/yyjson"
   ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \

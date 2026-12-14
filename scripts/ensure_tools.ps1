@@ -45,8 +45,8 @@ if ($jobs -and $jobs -cnotmatch '^[1-9][0-9]*$') {
 }
 
 $toolsRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($toolsRoot)
-$cmake = (Get-Command -Name $cmake -CommandType Application).Source
-$git = (Get-Command -Name $git -CommandType Application).Source
+$cmake = (Get-Command -Name $cmake -CommandType Application | Select-Object -First 1).Source
+$git = (Get-Command -Name $git -CommandType Application | Select-Object -First 1).Source
 $nativeArguments.AddRange([string[]]@('--source-root', $sourceRoot,
     '--tools-root', $toolsRoot, '--cmake', $cmake, '--git', $git))
 if ($jobs) { $nativeArguments.AddRange([string[]]@('-j', $jobs)) }

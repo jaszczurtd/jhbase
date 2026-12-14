@@ -145,9 +145,10 @@ function(jb_ensure_git_dependency label directory repository revision script)
   endif()
   file(REMOVE_RECURSE "${staging}")
   find_program(jb_git NAMES git REQUIRED)
-  execute_process(COMMAND "${jb_git}" init -q "${staging}" RESULT_VARIABLE rc)
-  if(NOT rc EQUAL 0)
-    message(FATAL_ERROR "git preparation failed: init ${staging}")
+  execute_process(COMMAND "${jb_git}" init -q "${staging}"
+    RESULT_VARIABLE rc ERROR_VARIABLE git_error ERROR_STRIP_TRAILING_WHITESPACE)
+  if(NOT rc STREQUAL "0")
+    message(FATAL_ERROR "${jb_git} init ${staging} failed (${rc}).\n${git_error}")
   endif()
   # Upstream .gitattributes may request CRLF or filters (curl's *.bat, *.sln);
   # info/attributes takes precedence, so files keep the bytes of their blobs.
