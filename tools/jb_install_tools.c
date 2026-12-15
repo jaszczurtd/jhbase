@@ -15,6 +15,7 @@
 #include <windows.h>
 #else
 #include <sched.h>
+#include <stdatomic.h>
 #include <sys/utsname.h>
 #include <unistd.h>
 #endif
@@ -72,16 +73,17 @@ static unsigned default_jobs(void) {
   return info.dwNumberOfProcessors ? (unsigned)info.dwNumberOfProcessors : 4u;
 }
 #else
-static volatile sig_atomic_t interrupted;
+JB_STATIC_ASSERT(ATOMIC_INT_LOCK_FREE == 2, "signal flag must be lock-free");
+static atomic_int interrupted;
 
 static void on_interrupt(int signum) {
   (void)signum;
-  interrupted = 1;
+  atomic_store_explicit(&interrupted, 1, memory_order_relaxed);
 }
 
 static bool canceled(void *context) {
   (void)context;
-  return interrupted != 0;
+  return atomic_load_explicit(&interrupted, memory_order_relaxed) != 0;
 }
 
 static jb_tool_host_t native_host(void) {

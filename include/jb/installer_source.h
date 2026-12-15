@@ -30,7 +30,7 @@ typedef uint32_t jb_install_archive_kind_t;
 enum { JB_INSTALL_ZIP = 1, JB_INSTALL_TAR_GZIP = 2, JB_INSTALL_TAR_XZ = 3 };
 
 /** Classify the final path component of an HTTPS URL, ignoring query and
- * fragment. Supports .zip, .tar.gz, .tgz and .tar.xz, in either case.
+ * fragment. Supports .zip, .nupkg, .tar.gz, .tgz and .tar.xz, in either case.
  * @return HAL_OK, HAL_EINVAL for missing arguments or path, HAL_EPERM for
  * a non-HTTPS URL, or HAL_EUNSUPPORTED for an unknown extension.
  */

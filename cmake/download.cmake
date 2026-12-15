@@ -1,17 +1,18 @@
-# jb::download: HTTPS transfers over the pinned, unmodified curl checkout below
-# third_party, built through its own CMake project as a static libcurl with HTTP
+# jb::download: HTTPS transfers over the pinned, unmodified curl checkout,
+# built through its own CMake project as a static libcurl with HTTP
 # only, the threaded resolver and the platform TLS backend: Schannel on Windows,
 # the system OpenSSL (development package) on Linux. Configure and every build
 # verify the checkout; nothing is downloaded.
 include("${CMAKE_CURRENT_LIST_DIR}/download_verify.cmake")
 add_custom_target(jb_verify_download
-  COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_LIST_DIR}/download_verify.cmake"
+  COMMAND "${CMAKE_COMMAND}" "-DJHBASE_CURL_DIR=${jb_curl_source}"
+    -P "${CMAKE_CURRENT_LIST_DIR}/download_verify.cmake"
   COMMENT "Verifying the clean curl pin" VERBATIM)
 
 # Options are normal variables in this function's scope: curl honors them
 # through policy CMP0077, so the parent cache keeps only curl's own entries.
 function(jb_add_download_dependencies)
-  get_filename_component(curl_source "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../third_party/curl" ABSOLUTE)
+  set(curl_source "${jb_curl_source}")
   # curl declares CMake 3.18, so set(... CACHE) of its AUTO options (zlib,
   # brotli, zstd) would drop these normal variables under the old CMP0126.
   set(CMAKE_POLICY_DEFAULT_CMP0126 NEW)
@@ -120,7 +121,6 @@ function(jb_add_download_dependencies)
   set_target_properties(libcurl_static PROPERTIES OUTPUT_NAME jb_libcurl EXPORT_NAME libcurl
     INTERFACE_INCLUDE_DIRECTORIES "$<BUILD_INTERFACE:${curl_source}/include>")
   add_dependencies(libcurl_static jb_verify_download)
-  set(jb_curl_source "${curl_source}" PARENT_SCOPE)
 endfunction()
 jb_add_download_dependencies()
 

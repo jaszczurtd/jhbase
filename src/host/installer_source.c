@@ -131,7 +131,7 @@ hal_status_t jb_install_archive_kind(const char *url, jb_install_archive_kind_t 
   const hal_status_t status = asset_name(url, &name, &length);
   if (status != HAL_OK)
     return status;
-  if (ends_with(name, length, ".zip"))
+  if (ends_with(name, length, ".zip") || ends_with(name, length, ".nupkg"))
     *kind = JB_INSTALL_ZIP;
   else if (ends_with(name, length, ".tar.gz") || ends_with(name, length, ".tgz"))
     *kind = JB_INSTALL_TAR_GZIP;

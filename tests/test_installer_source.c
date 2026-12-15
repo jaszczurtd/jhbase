@@ -74,6 +74,9 @@ static void test_archive_kind_uses_url_path(void) {
   TEST_ASSERT_EQUAL(JB_INSTALL_TAR_XZ, kind);
   TEST_ASSERT_EQUAL(HAL_OK, jb_install_archive_kind("https://example.test/a.zip#b.tar.gz", &kind));
   TEST_ASSERT_EQUAL(JB_INSTALL_ZIP, kind);
+  TEST_ASSERT_EQUAL(HAL_OK,
+                    jb_install_archive_kind("https://example.test/a.nupkg?b=z.tar.gz", &kind));
+  TEST_ASSERT_EQUAL(JB_INSTALL_ZIP, kind);
   TEST_ASSERT_EQUAL(HAL_OK, jb_install_archive_kind("https://example.test/a.tar.gz", &kind));
   TEST_ASSERT_EQUAL(JB_INSTALL_TAR_GZIP, kind);
   TEST_ASSERT_EQUAL(HAL_EUNSUPPORTED,

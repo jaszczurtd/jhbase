@@ -36,6 +36,18 @@ static bool windows(jb_tool_host_t host) {
   return host == JB_TOOL_WINDOWS_X64 || host == JB_TOOL_WINDOWS_OTHER;
 }
 
+static hal_status_t report_ready(const jb_tool_options_t *tool, const char *root,
+                                 const char *relative, bool changed) {
+  if (!tool->ready)
+    return HAL_OK;
+  if (!relative)
+    return tool->ready(tool->ready_context, root, changed);
+  char *path = jb_tool_path(root, relative);
+  const hal_status_t status = path ? tool->ready(tool->ready_context, path, changed) : HAL_ENOMEM;
+  free(path);
+  return status;
+}
+
 bool jb_tool_default(jb_tool_id_t id, jb_tool_host_t host) {
   return !windows(host) || id >= JB_TOOL_UTF8PROC || id == JB_TOOL_UNITY || id == JB_TOOL_PMD ||
          (id == JB_TOOL_RISCV && host == JB_TOOL_WINDOWS_X64);
@@ -69,6 +81,7 @@ char *jb_tool_path(const char *base, const char *path) {
 typedef struct {
   jb_string_t *capture;
   bool quiet;
+  bool log_to_stderr;
 } child_output_t;
 
 static hal_status_t child_output(void *context, jb_process_stream_t stream,
@@ -83,13 +96,13 @@ static hal_status_t child_output(void *context, jb_process_stream_t stream,
   }
   if (output->quiet)
     return HAL_OK;
-  FILE *file = stream == JB_PROCESS_STDERR ? stderr : stdout;
+  FILE *file = stream == JB_PROCESS_STDERR || output->log_to_stderr ? stderr : stdout;
   return fwrite(data, 1, length, file) == length ? HAL_OK : HAL_EIO;
 }
 
 static hal_status_t child(const jb_tool_options_t *tool, const char *binary, const char *cwd,
                           const char *const *args, jb_string_t *capture, bool quiet) {
-  child_output_t output = {capture, quiet};
+  child_output_t output = {capture, quiet, tool->log_to_stderr};
   const jb_process_options_t process = {.executable = binary,
                                         .arguments = args,
                                         .working_directory = cwd,
@@ -136,14 +149,14 @@ static hal_status_t read_pin(const jb_tool_options_t *tool, const char *name, pi
   if (!file)
     return HAL_ENOMEM;
   hal_status_t status = jb_install_read_pin(file, pin_entry, fields);
+  if (status != HAL_OK)
+    fprintf(stderr, "Cannot read tool pin %s (%s)\n", file, hal_status_to_string(status));
   for (size_t i = 0; status == HAL_OK && fields[i].key; ++i) {
     if (!fields[i].value) {
       fprintf(stderr, "%s requires %s\n", file, fields[i].key);
       status = HAL_ECONFIG;
     }
   }
-  if (status != HAL_OK)
-    fprintf(stderr, "Cannot read tool pin %s (%s)\n", file, hal_status_to_string(status));
   free(file);
   return status;
 }
@@ -180,8 +193,8 @@ static hal_status_t executable_file(const char *path) {
   return status;
 }
 
-static hal_status_t publish(const jb_tool_options_t *tool, const char *name,
-                            const char *destination, const char *stamp, jb_install_tree_fn prepare,
+static hal_status_t publish(const jb_tool_options_t *tool, const char *destination,
+                            const char *stamp, jb_install_tree_fn prepare,
                             jb_install_tree_fn verify, void *context, bool *changed) {
   const jb_install_options_t options = {.destination = destination,
                                         .stamp = stamp,
@@ -193,8 +206,7 @@ static hal_status_t publish(const jb_tool_options_t *tool, const char *name,
                                         .context = context};
   const hal_status_t status = jb_install_tree(&options, changed);
   if (status == HAL_OK && tool->check && *changed) {
-    fprintf(stderr, "Pinned %s is not ready at %s. Run %s/scripts/ensure_tools.%s %s\n", name,
-            destination, tool->source_root, windows(tool->host) ? "ps1" : "sh", name);
+    *tool->repair_required = true;
     return HAL_ECONFIG;
   }
   return status;
@@ -292,10 +304,11 @@ static hal_status_t install_unity(const jb_tool_options_t *tool) {
   bool changed = false;
   checkout_t work = {tool, repo, ref, true};
   if (status == HAL_OK)
-    status =
-        publish(tool, "unity", destination, stamp, checkout, checkout_current, &work, &changed);
+    status = publish(tool, destination, stamp, checkout, checkout_current, &work, &changed);
   if (status == HAL_OK && changed)
-    printf("Unity %s ready: %s\n", version, destination);
+    fprintf(tool->log_to_stderr ? stderr : stdout, "Unity %s ready: %s\n", version, destination);
+  if (status == HAL_OK)
+    status = report_ready(tool, destination, NULL, changed);
   free(stamp);
   free(destination);
   release_pin(fields);
@@ -370,8 +383,8 @@ static hal_status_t prepare_cppcheck(const char *directory, void *context) {
   char *source = jb_tool_path(tool->tools_root, "cppcheck-source");
   char *stamp = format("cppcheck-source|%s", work->checkout.ref);
   bool changed = false;
-  hal_status_t status = source && stamp ? publish(tool, "cppcheck-source", source, stamp, checkout,
-                                                  checkout_current, &work->checkout, &changed)
+  hal_status_t status = source && stamp ? publish(tool, source, stamp, checkout, checkout_current,
+                                                  &work->checkout, &changed)
                                         : HAL_ENOMEM;
   if (status == HAL_OK) {
     const char *const *d = work->definitions;
@@ -441,11 +454,13 @@ static hal_status_t install_cppcheck(const jb_tool_options_t *tool) {
   cppcheck_t work = {{tool, repo, ref, false}, version, definitions};
   bool changed = false;
   if (status == HAL_OK)
-    status = publish(tool, "cppcheck", destination, stamp, prepare_cppcheck, cppcheck_current,
-                     &work, &changed);
+    status = publish(tool, destination, stamp, prepare_cppcheck, cppcheck_current, &work, &changed);
   if (status == HAL_OK && changed)
-    printf("cppcheck %s ready: %s/bin/cppcheck%s\n", version, destination,
-           windows(tool->host) ? ".exe" : "");
+    fprintf(tool->log_to_stderr ? stderr : stdout, "cppcheck %s ready: %s/bin/cppcheck%s\n",
+            version, destination, windows(tool->host) ? ".exe" : "");
+  if (status == HAL_OK)
+    status = report_ready(tool, destination,
+                          windows(tool->host) ? "bin/cppcheck.exe" : "bin/cppcheck", changed);
   free(stamp);
   free(filesdir);
   free(destination);
@@ -465,6 +480,9 @@ typedef struct {
 
 static hal_status_t check_arch_tool(const char *directory, void *context) {
   const archive_tool_t *work = context;
+  const hal_status_t integrity = jb_tool_archive_contents(directory, true, work->tool->canceled);
+  if (integrity != HAL_OK)
+    return integrity;
   char *binary = jb_tool_path(directory, work->binary);
   if (!binary)
     return HAL_ENOMEM;
@@ -641,6 +659,8 @@ static hal_status_t prepare_archive_tool(const char *directory, void *context) {
     status = work->id == JB_TOOL_PMD ? check_pmd_version(directory, work)
                                      : unpack_root(directory, work->binary);
   }
+  if (status == HAL_OK)
+    status = jb_tool_archive_contents(directory, false, tool->canceled);
   free(cache);
   return status;
 }
@@ -662,11 +682,14 @@ static hal_status_t install_archive_tool(archive_tool_t *work, const char *stamp
   const char *name = jb_tool_name(work->id);
   char *destination = jb_tool_path(work->tool->tools_root, name);
   bool changed = false;
-  hal_status_t status = destination ? publish(work->tool, name, destination, stamp,
-                                              prepare_archive_tool, check_arch_tool, work, &changed)
+  hal_status_t status = destination ? publish(work->tool, destination, stamp, prepare_archive_tool,
+                                              check_arch_tool, work, &changed)
                                     : HAL_ENOMEM;
   if (status == HAL_OK && changed)
-    printf("%s %s ready: %s/%s\n", name, work->version, destination, work->binary);
+    fprintf(work->tool->log_to_stderr ? stderr : stdout, "%s %s ready: %s/%s\n", name,
+            work->version, destination, work->binary);
+  if (status == HAL_OK)
+    status = report_ready(work->tool, destination, work->binary, changed);
   free(destination);
   return status;
 }
@@ -801,7 +824,11 @@ static hal_status_t dependency(const jb_tool_options_t *tool, jb_tool_id_t id) {
   return status;
 }
 
-hal_status_t jb_tool_run(jb_tool_id_t id, const jb_tool_options_t *tool) {
+hal_status_t jb_tool_run(jb_tool_id_t id, const jb_tool_options_t *options) {
+  bool repair = false;
+  jb_tool_options_t settings = *options;
+  settings.repair_required = &repair;
+  const jb_tool_options_t *tool = &settings;
   hal_status_t status;
   if (id == JB_TOOL_UNITY)
     status = install_unity(tool);
@@ -813,7 +840,15 @@ hal_status_t jb_tool_run(jb_tool_id_t id, const jb_tool_options_t *tool) {
     status = install_arch(tool, id);
   else
     status = dependency(tool, id);
-  if (status != HAL_OK)
+  if (options->repair_required)
+    *options->repair_required = repair;
+  if (repair && tool->ready == NULL)
+    fprintf(stderr,
+            "Pinned %s is not ready below %s. The installation or its integrity "
+            "manifest is missing or different. Rerun setup without --check for the same "
+            "tools root.\n",
+            jb_tool_name(id), tool->tools_root);
+  else if (status != HAL_OK && tool->ready == NULL)
     fprintf(stderr, "%s: %s (%s)\n", jb_tool_name(id),
             status == HAL_EUNSUPPORTED ? "No pinned tool for this host"
                                        : "Cannot prepare pinned tool",

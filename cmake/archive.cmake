@@ -1,5 +1,5 @@
 # jb::archive: ZIP and tar.gz extraction over the pinned, unmodified libarchive
-# and zlib checkouts below third_party, built through their own CMake projects
+# and zlib checkouts, built through their own CMake projects
 # with only the zlib codec, the TAR/ZIP readers and nothing else enabled.
 # Configure and every build verify both checkouts; nothing is downloaded.
 include("${CMAKE_CURRENT_LIST_DIR}/archive_verify.cmake")
@@ -9,15 +9,15 @@ if(NOT jb_multi_config AND CMAKE_BUILD_TYPE STREQUAL "")
   message(FATAL_ERROR "JHBASE_ARCHIVE needs CMAKE_BUILD_TYPE with a single-configuration generator")
 endif()
 add_custom_target(jb_verify_archive
-  COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_LIST_DIR}/archive_verify.cmake"
+  COMMAND "${CMAKE_COMMAND}" "-DJHBASE_LIBARCHIVE_DIR=${jb_libarchive_source}"
+    "-DJHBASE_ZLIB_DIR=${jb_zlib_source}" -P "${CMAKE_CURRENT_LIST_DIR}/archive_verify.cmake"
   COMMENT "Verifying the clean libarchive and zlib pins" VERBATIM)
 
 # Options are normal variables in this function's scope: both projects honor
 # them through policy CMP0077, so the parent cache keeps only the zlib paths.
 function(jb_add_archive_dependencies)
-  get_filename_component(zlib_source "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../third_party/zlib" ABSOLUTE)
-  get_filename_component(libarchive_source
-    "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../third_party/libarchive" ABSOLUTE)
+  set(zlib_source "${jb_zlib_source}")
+  set(libarchive_source "${jb_libarchive_source}")
   # Both projects configure with their own language defaults: the strict C11
   # mode of jhbase hides POSIX types from libarchive's type checks (id_t).
   unset(CMAKE_C_STANDARD)
@@ -60,8 +60,6 @@ function(jb_add_archive_dependencies)
     EXPORT_NAME zlib PUBLIC_HEADER "")
   add_dependencies(archive_static jb_verify_archive)
   add_dependencies(zlibstatic jb_verify_archive)
-  set(jb_libarchive_source "${libarchive_source}" PARENT_SCOPE)
-  set(jb_zlib_source "${zlib_source}" PARENT_SCOPE)
 endfunction()
 jb_add_archive_dependencies()
 
