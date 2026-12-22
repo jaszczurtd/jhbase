@@ -185,7 +185,7 @@ case "$jb_target" in
     ((jb_loaded)) || fail "No ${jb_target} board with serial ${jb_serial} in BOOTSEL" ;;
   stm32g474) openocd -f interface/stlink.cfg -f target/stm32g4x.cfg \
     -c "program ${jb_dir}/artifacts/firmware.elf verify reset exit" ;;
-  esp32s3) python3 "${JB_HAL}/scripts/build_esp_idf.py" flash "${jb_esp[@]}" --port "$jb_port" ;;
+  esp32s3) "${JB_HAL}/scripts/jh" esp flash --root "$JB_HAL" "${jb_esp[@]}" --port "$jb_port" ;;
 esac
 [[ -n "$jb_port" ]] || jb_port="$(find_port)"
 stty -F "$jb_port" 115200 raw -echo

@@ -266,6 +266,11 @@ Firmware parsuje i zapisuje dokumenty z `tests/device/inputs`, czyta zawarte
 w nich liczby i wypisuje raport. Skrypt dopisuje do niego, ile bajtów zajmuje
 biblioteka w zlinkowanym obrazie, na podstawie mapy linkera.
 
+Dla ESP32-S3 skrypt uruchamia `scripts/jh esp build` i `scripts/jh esp flash`
+z tego samego katalogu HAL. Oba polecenia korzystają z tego samego projektu,
+montażu i katalogu wynikowego. Przy wgrywaniu skrypt przekazuje też wybrany
+port szeregowy. Opcja `--no-flash` kończy pracę przed szukaniem portu.
+
 | Platforma | Montaże | Profil | Wgrywanie i port raportu |
 | --- | --- | --- | --- |
 | `rp2040` | `pico`, `picow` | `cortex-m0plus` | picotool z `.build/tools` HAL; port USB płytki |

@@ -261,6 +261,11 @@ firmware parses and writes the documents in `tests/device/inputs`, reads their
 numbers and prints a report. The script adds the bytes the library takes in
 the linked image, read from the linker map.
 
+For ESP32-S3 the script runs `scripts/jh esp build` and `scripts/jh esp flash`
+from the same HAL checkout. Both commands use the same project, assembly
+and output directory. Flashing also takes the selected serial port.
+Use `--no-flash` to stop before the script looks for a port.
+
 | Target | Assemblies | Profile | Flashing and report port |
 | --- | --- | --- | --- |
 | `rp2040` | `pico`, `picow` | `cortex-m0plus` | picotool from the HAL `.build/tools`; the board's USB serial port |
