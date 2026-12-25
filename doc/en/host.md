@@ -51,6 +51,12 @@ lines (the HUPCL flag); `jb_serial_set_hangup(port, false)` keeps them as set
 after `jb_serial_close`. Windows has no such setting and returns
 `HAL_EUNSUPPORTED`.
 
+`jb_serial_set_format` changes the speed, data bits, parity and stop bits of
+an open port without closing it. DTR, RTS, flow control and the hangup
+setting keep their state. A byte with a parity error still reaches
+`jb_serial_read`, as in pyserial. A format the driver refuses, such as 5 data
+bits with 2 stop bits on Windows, gives `HAL_EINVAL`.
+
 `jb_serial_read` and `jb_serial_write` return a status and place the number of
 bytes transferred in `count`. A successful call can transfer fewer bytes than
 requested. A read with a zero timeout returns `HAL_EAGAIN` when no data is

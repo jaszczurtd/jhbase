@@ -3,12 +3,25 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 
-#include "jb/serial.h"
+#include "serial_ports_internal.h"
 #include <stdlib.h>
 
+jb_serial_win_frame_t jb_serial_win_frame(const jb_serial_format_t *format) {
+  /* NOPARITY, EVENPARITY and ODDPARITY of windows.h. */
+  static const uint8_t parities[] = {0, 2, 1};
+  const jb_serial_win_frame_t frame = {format->data_bits, parities[format->parity],
+                                       format->stop_bits == 2 ? 2 : 0,
+                                       format->parity != JB_SERIAL_PARITY_NONE};
+  return frame;
+}
+
 #ifdef _WIN32
+#include "jb/abi.h"
 #include <wchar.h>
 #include <windows.h>
+
+JB_STATIC_ASSERT(NOPARITY == 0 && ODDPARITY == 1 && EVENPARITY == 2, "parity values");
+JB_STATIC_ASSERT(ONESTOPBIT == 0 && TWOSTOPBITS == 2, "stop bit values");
 
 struct jb_serial {
   HANDLE handle;
@@ -34,6 +47,15 @@ static hal_status_t serial_error(DWORD error) {
   }
 }
 
+static void apply_format(DCB *config, const jb_serial_format_t *format) {
+  const jb_serial_win_frame_t frame = jb_serial_win_frame(format);
+  config->BaudRate = format->baud;
+  config->ByteSize = frame.byte_size;
+  config->Parity = frame.parity;
+  config->fParity = frame.check_parity;
+  config->StopBits = frame.stop_bits;
+}
+
 static hal_status_t open_port(jb_serial_t *port, const char *device, uint32_t baud) {
   wchar_t name[16] = L"\\\\.\\COM";
   size_t end = wcslen(name);
@@ -56,9 +78,8 @@ static hal_status_t open_port(jb_serial_t *port, const char *device, uint32_t ba
   config.DCBlength = sizeof config;
   if (!GetCommState(port->handle, &config))
     return serial_error(GetLastError());
-  config.BaudRate = baud;
+  apply_format(&config, &(jb_serial_format_t){baud, 8, JB_SERIAL_PARITY_NONE, 1});
   config.fBinary = TRUE;
-  config.fParity = FALSE;
   config.fOutxCtsFlow = FALSE;
   config.fOutxDsrFlow = FALSE;
   config.fDtrControl = DTR_CONTROL_DISABLE;
@@ -70,9 +91,15 @@ static hal_status_t open_port(jb_serial_t *port, const char *device, uint32_t ba
   config.fNull = FALSE;
   config.fRtsControl = RTS_CONTROL_DISABLE;
   config.fAbortOnError = FALSE;
-  config.ByteSize = 8;
-  config.Parity = NOPARITY;
-  config.StopBits = ONESTOPBIT;
+  return SetCommState(port->handle, &config) ? HAL_OK : serial_error(GetLastError());
+}
+
+static hal_status_t set_format(jb_serial_t *port, const jb_serial_format_t *format) {
+  DCB config = {0};
+  config.DCBlength = sizeof config;
+  if (!GetCommState(port->handle, &config))
+    return serial_error(GetLastError());
+  apply_format(&config, format);
   return SetCommState(port->handle, &config) ? HAL_OK : serial_error(GetLastError());
 }
 
@@ -107,7 +134,8 @@ static hal_status_t transfer(jb_serial_t *port, void *input, const void *output,
     return serial_error(GetLastError());
   const BOOL ok = input != NULL ? ReadFile(port->handle, input, length, &transferred, NULL)
                                 : WriteFile(port->handle, output, length, &transferred, NULL);
-  if (!ok)
+  /* Bytes moved before a failure count; the next call meets the error. */
+  if (!ok && transferred == 0)
     return serial_error(GetLastError());
   *count = transferred;
   return HAL_OK;
@@ -153,6 +181,51 @@ static hal_status_t serial_error(int error) {
   }
 }
 
+#ifdef TCGETS2
+typedef struct termios2 line_config_t;
+#define GET_CONFIG TCGETS2
+#define SET_CONFIG TCSETS2
+#else
+/* The PowerPC termios ABI already carries numeric line speeds. */
+typedef struct termios line_config_t;
+#define GET_CONFIG TCGETS
+#define SET_CONFIG TCSETS
+#endif
+#ifndef CMSPAR
+#define CMSPAR 0
+#endif
+
+/* Use the kernel request ABI on both glibc and musl. */
+static hal_status_t get_config(jb_serial_t *port, line_config_t *config) {
+  return syscall(SYS_ioctl, port->fd, GET_CONFIG, config) == 0 ? HAL_OK : serial_error(errno);
+}
+
+static hal_status_t set_config(jb_serial_t *port, const line_config_t *config) {
+  return syscall(SYS_ioctl, port->fd, SET_CONFIG, config) == 0 ? HAL_OK : serial_error(errno);
+}
+
+unsigned jb_serial_linux_frame(const jb_serial_format_t *format) {
+  static const tcflag_t sizes[] = {CS5, CS6, CS7, CS8};
+  tcflag_t frame = sizes[format->data_bits - 5u];
+  if (format->parity != JB_SERIAL_PARITY_NONE)
+    frame |= PARENB;
+  if (format->parity == JB_SERIAL_PARITY_ODD)
+    frame |= PARODD;
+  if (format->stop_bits == 2)
+    frame |= CSTOPB;
+  return frame;
+}
+
+/* The speed and frame of format in config, as pyserial sets them: the input
+ * keeps every bit and is not checked for parity. */
+static void apply_format(line_config_t *config, const jb_serial_format_t *format) {
+  config->c_iflag &= ~(tcflag_t)(INPCK | ISTRIP);
+  config->c_cflag &= ~(tcflag_t)(CSIZE | PARENB | PARODD | CMSPAR | CSTOPB | CBAUD | CIBAUD);
+  config->c_cflag |= jb_serial_linux_frame(format) | BOTHER;
+  config->c_ispeed = format->baud;
+  config->c_ospeed = format->baud;
+}
+
 static hal_status_t open_port(jb_serial_t *port, const char *device, uint32_t baud) {
   port->fd = -1;
   if (device[0] != '/')
@@ -161,31 +234,29 @@ static hal_status_t open_port(jb_serial_t *port, const char *device, uint32_t ba
   if (port->fd < 0 || flock(port->fd, LOCK_EX | LOCK_NB) < 0)
     return serial_error(errno);
 
-#ifdef TCGETS2
-  struct termios2 config;
-  const unsigned long get_config = TCGETS2;
-  const unsigned long set_config = TCSETS2;
-#else
-  /* The PowerPC termios ABI already carries numeric line speeds. */
-  struct termios config;
-  const unsigned long get_config = TCGETS;
-  const unsigned long set_config = TCSETS;
-#endif
-  /* Use the kernel request ABI on both glibc and musl. */
-  if (syscall(SYS_ioctl, port->fd, get_config, &config) < 0)
-    return serial_error(errno);
-
+  line_config_t config;
+  hal_status_t status = get_config(port, &config);
+  if (status != HAL_OK)
+    return status;
   config.c_iflag &=
       ~(tcflag_t)(IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR | ICRNL | IXON | IXOFF | IXANY);
   config.c_oflag &= ~(tcflag_t)OPOST;
   config.c_lflag &= ~(tcflag_t)(ECHO | ECHONL | ICANON | ISIG | IEXTEN);
-  config.c_cflag &= ~(tcflag_t)(CSIZE | PARENB | CSTOPB | CRTSCTS | CBAUD | CIBAUD);
-  config.c_cflag |= CS8 | CLOCAL | CREAD | BOTHER;
+  config.c_cflag &= ~(tcflag_t)CRTSCTS;
+  config.c_cflag |= CLOCAL | CREAD;
   config.c_cc[VMIN] = 1;
   config.c_cc[VTIME] = 0;
-  config.c_ispeed = baud;
-  config.c_ospeed = baud;
-  return syscall(SYS_ioctl, port->fd, set_config, &config) == 0 ? HAL_OK : serial_error(errno);
+  apply_format(&config, &(jb_serial_format_t){baud, 8, JB_SERIAL_PARITY_NONE, 1});
+  return set_config(port, &config);
+}
+
+static hal_status_t set_format(jb_serial_t *port, const jb_serial_format_t *format) {
+  line_config_t config;
+  const hal_status_t status = get_config(port, &config);
+  if (status != HAL_OK)
+    return status;
+  apply_format(&config, format);
+  return set_config(port, &config);
 }
 
 static hal_status_t set_lines(jb_serial_t *port, bool dtr, bool rts) {
@@ -201,22 +272,15 @@ static hal_status_t set_lines(jb_serial_t *port, bool dtr, bool rts) {
 }
 
 static hal_status_t set_hangup(jb_serial_t *port, bool hangup) {
-#ifdef TCGETS2
-  struct termios2 config;
-  const unsigned long get_config = TCGETS2;
-  const unsigned long set_config = TCSETS2;
-#else
-  struct termios config;
-  const unsigned long get_config = TCGETS;
-  const unsigned long set_config = TCSETS;
-#endif
-  if (syscall(SYS_ioctl, port->fd, get_config, &config) < 0)
-    return serial_error(errno);
+  line_config_t config;
+  const hal_status_t status = get_config(port, &config);
+  if (status != HAL_OK)
+    return status;
   if (hangup)
     config.c_cflag |= HUPCL;
   else
     config.c_cflag &= ~(tcflag_t)HUPCL;
-  return syscall(SYS_ioctl, port->fd, set_config, &config) == 0 ? HAL_OK : serial_error(errno);
+  return set_config(port, &config);
 }
 
 static uint64_t monotonic_ms(void) {
@@ -281,6 +345,14 @@ hal_status_t jb_serial_open(const char *device, uint32_t baud, jb_serial_t **por
   }
   *port = opened;
   return HAL_OK;
+}
+
+hal_status_t jb_serial_set_format(jb_serial_t *port, const jb_serial_format_t *format) {
+  if (port == NULL || format == NULL || format->baud == 0 || format->data_bits < 5 ||
+      format->data_bits > 8 || format->stop_bits < 1 || format->stop_bits > 2 ||
+      (unsigned)format->parity > (unsigned)JB_SERIAL_PARITY_ODD)
+    return HAL_EINVAL;
+  return set_format(port, format);
 }
 
 hal_status_t jb_serial_set_lines(jb_serial_t *port, bool dtr, bool rts) {

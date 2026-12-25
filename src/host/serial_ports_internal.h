@@ -8,6 +8,24 @@
 #include "jb/serial.h"
 #include <wchar.h>
 
+/* The DCB fields of a valid format as pyserial sets them: ByteSize, Parity
+ * (NOPARITY 0, ODDPARITY 1, EVENPARITY 2), fParity and StopBits (ONESTOPBIT 0,
+ * TWOSTOPBITS 2). */
+typedef struct jb_serial_win_frame {
+  uint8_t byte_size;
+  uint8_t parity;
+  uint8_t stop_bits;
+  bool check_parity;
+} jb_serial_win_frame_t;
+
+jb_serial_win_frame_t jb_serial_win_frame(const jb_serial_format_t *format);
+
+#ifndef _WIN32
+/* The termios CSIZE, PARENB, PARODD and CSTOPB bits of a valid format, as
+ * pyserial sets them. */
+unsigned jb_serial_linux_frame(const jb_serial_format_t *format);
+#endif
+
 /* Python str.strip() of UTF-8 text. False for invalid UTF-8. */
 bool jb_serial_python_strip(const char *text, size_t length, size_t *start, size_t *stripped);
 

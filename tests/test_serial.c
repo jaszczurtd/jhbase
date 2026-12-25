@@ -50,6 +50,9 @@ static void invalid_parameters(void) {
   TEST_ASSERT_EQUAL_UINT(0, count);
   TEST_ASSERT_EQUAL_INT(HAL_EINVAL, jb_serial_set_lines(NULL, false, false));
   TEST_ASSERT_EQUAL_INT(HAL_EINVAL, jb_serial_set_hangup(NULL, false));
+  const jb_serial_format_t format = {115200, 8, JB_SERIAL_PARITY_NONE, 1};
+  TEST_ASSERT_EQUAL_INT(HAL_EINVAL, jb_serial_set_format(NULL, &format));
+  TEST_ASSERT_EQUAL_INT(HAL_EINVAL, jb_serial_set_format(NULL, NULL));
   TEST_ASSERT_EQUAL_INT(HAL_EINVAL, jb_serial_visit(NULL, NULL));
   jb_serial_close(NULL);
 }
@@ -314,6 +317,25 @@ static void windows_parent_serial(void) {
   wchar_t serial[JB_SERIAL_WIN_ID_CAPACITY];
   TEST_ASSERT_EQUAL_INT(HAL_EIO, jb_serial_win_parent_serial(1, 0x1234, true, 0x5678, fake_parent,
                                                              (void *)failure, serial));
+}
+
+static void windows_frames(void) {
+  static const struct {
+    jb_serial_format_t format;
+    jb_serial_win_frame_t frame;
+  } cases[] = {
+      {{9600, 7, JB_SERIAL_PARITY_EVEN, 1}, {7, 2, 0, true}},
+      {{9600, 8, JB_SERIAL_PARITY_ODD, 2}, {8, 1, 2, true}},
+      {{9600, 5, JB_SERIAL_PARITY_NONE, 2}, {5, 0, 2, false}},
+      {{9600, 8, JB_SERIAL_PARITY_NONE, 1}, {8, 0, 0, false}},
+  };
+  for (size_t i = 0; i < COUNTOF(cases); ++i) {
+    const jb_serial_win_frame_t frame = jb_serial_win_frame(&cases[i].format);
+    TEST_ASSERT_EQUAL_UINT8(cases[i].frame.byte_size, frame.byte_size);
+    TEST_ASSERT_EQUAL_UINT8(cases[i].frame.parity, frame.parity);
+    TEST_ASSERT_EQUAL_UINT8(cases[i].frame.stop_bits, frame.stop_bits);
+    TEST_ASSERT_EQUAL(cases[i].frame.check_parity, frame.check_parity);
+  }
 }
 
 #ifndef _WIN32
@@ -676,13 +698,39 @@ static void sysfs_ports(void) {
   TEST_ASSERT_EQUAL_UINT(0, records.count);
 }
 
-static void pseudo_terminal(void) {
-  const int master = posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK);
-  TEST_ASSERT_GREATER_OR_EQUAL_INT(0, master);
-  TEST_ASSERT_EQUAL_INT(0, grantpt(master));
-  TEST_ASSERT_EQUAL_INT(0, unlockpt(master));
-  const char *path = ptsname(master);
+#ifdef TCGETS2
+typedef struct termios2 line_config_t;
+#define GET_CONFIG TCGETS2
+#define SET_CONFIG TCSETS2
+#else
+typedef struct termios line_config_t;
+#define GET_CONFIG TCGETS
+#define SET_CONFIG TCSETS
+#endif
+
+/* A pseudo terminal: its master in *master and, unless slave is NULL, a
+ * second descriptor of its slave in *slave to read the line settings. */
+static const char *open_terminal(int *master, int *slave) {
+  *master = posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK);
+  TEST_ASSERT_GREATER_OR_EQUAL_INT(0, *master);
+  TEST_ASSERT_EQUAL_INT(0, grantpt(*master));
+  TEST_ASSERT_EQUAL_INT(0, unlockpt(*master));
+  const char *path = ptsname(*master);
   TEST_ASSERT_NOT_NULL(path);
+  if (slave != NULL) {
+    *slave = open(path, O_RDONLY | O_NOCTTY | O_NONBLOCK);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, *slave);
+  }
+  return path;
+}
+
+static long line_config(int descriptor, line_config_t *config) {
+  return syscall(SYS_ioctl, descriptor, GET_CONFIG, config);
+}
+
+static void pseudo_terminal(void) {
+  int master = -1;
+  const char *path = open_terminal(&master, NULL);
 
   jb_serial_t *port = NULL;
   jb_serial_t *other = NULL;
@@ -723,14 +771,8 @@ static void pseudo_terminal(void) {
 }
 
 static void baud_rates(void) {
-  const int master = posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK);
-  TEST_ASSERT_GREATER_OR_EQUAL_INT(0, master);
-  TEST_ASSERT_EQUAL_INT(0, grantpt(master));
-  TEST_ASSERT_EQUAL_INT(0, unlockpt(master));
-  const char *path = ptsname(master);
-  TEST_ASSERT_NOT_NULL(path);
-  const int slave = open(path, O_RDONLY | O_NOCTTY | O_NONBLOCK);
-  TEST_ASSERT_GREATER_OR_EQUAL_INT(0, slave);
+  int master = -1, slave = -1;
+  const char *path = open_terminal(&master, &slave);
 
   static const uint32_t rates[] = {600, 250000, 3000000};
   for (size_t i = 0; i < COUNTOF(rates); ++i) {
@@ -741,13 +783,8 @@ static void baud_rates(void) {
       close(master);
       TEST_ASSERT_EQUAL_INT(HAL_OK, status);
     }
-#ifdef TCGETS2
-    struct termios2 config;
-    const long result = syscall(SYS_ioctl, slave, TCGETS2, &config);
-#else
-    struct termios config;
-    const long result = syscall(SYS_ioctl, slave, TCGETS, &config);
-#endif
+    line_config_t config;
+    const long result = line_config(slave, &config);
     jb_serial_close(port);
     TEST_ASSERT_EQUAL_INT(0, result);
     TEST_ASSERT_EQUAL_UINT32(rates[i], config.c_ispeed);
@@ -763,25 +800,14 @@ static void baud_rates(void) {
 }
 
 static tcflag_t control_flags(int descriptor) {
-#ifdef TCGETS2
-  struct termios2 config;
-  TEST_ASSERT_EQUAL_INT(0, syscall(SYS_ioctl, descriptor, TCGETS2, &config));
-#else
-  struct termios config;
-  TEST_ASSERT_EQUAL_INT(0, syscall(SYS_ioctl, descriptor, TCGETS, &config));
-#endif
+  line_config_t config;
+  TEST_ASSERT_EQUAL_INT(0, line_config(descriptor, &config));
   return config.c_cflag;
 }
 
 static void hangup_on_close(void) {
-  const int master = posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK);
-  TEST_ASSERT_GREATER_OR_EQUAL_INT(0, master);
-  TEST_ASSERT_EQUAL_INT(0, grantpt(master));
-  TEST_ASSERT_EQUAL_INT(0, unlockpt(master));
-  const char *path = ptsname(master);
-  TEST_ASSERT_NOT_NULL(path);
-  const int slave = open(path, O_RDONLY | O_NOCTTY | O_NONBLOCK);
-  TEST_ASSERT_GREATER_OR_EQUAL_INT(0, slave);
+  int master = -1, slave = -1;
+  const char *path = open_terminal(&master, &slave);
 
   jb_serial_t *port = NULL;
   TEST_ASSERT_EQUAL_INT(HAL_OK, jb_serial_open(path, 250000, &port));
@@ -793,11 +819,81 @@ static void hangup_on_close(void) {
   jb_serial_close(port);
   /* The flag outlives the handle; the line speed stays as opened. */
   TEST_ASSERT_EQUAL_HEX32(0, control_flags(slave) & HUPCL);
-#ifdef TCGETS2
-  struct termios2 config;
-  TEST_ASSERT_EQUAL_INT(0, syscall(SYS_ioctl, slave, TCGETS2, &config));
+  line_config_t config;
+  TEST_ASSERT_EQUAL_INT(0, line_config(slave, &config));
   TEST_ASSERT_EQUAL_UINT32(250000, config.c_ospeed);
-#endif
+  TEST_ASSERT_EQUAL_INT(0, close(slave));
+  TEST_ASSERT_EQUAL_INT(0, close(master));
+}
+
+typedef struct {
+  jb_serial_format_t format;
+  tcflag_t frame; /* CSIZE, PARENB, PARODD and CSTOPB */
+} frame_case_t;
+
+static const frame_case_t frame_cases[] = {
+    {{3000000, 7, JB_SERIAL_PARITY_EVEN, 1}, CS7 | PARENB},
+    {{1200, 8, JB_SERIAL_PARITY_ODD, 2}, CS8 | PARENB | PARODD | CSTOPB},
+    {{9600, 6, JB_SERIAL_PARITY_ODD, 1}, CS6 | PARENB | PARODD},
+    {{250000, 5, JB_SERIAL_PARITY_NONE, 2}, CS5 | CSTOPB},
+    {{921600, 8, JB_SERIAL_PARITY_EVEN, 2}, CS8 | PARENB | CSTOPB},
+    {{3000000, 8, JB_SERIAL_PARITY_NONE, 1}, CS8},
+};
+
+static void linux_frames(void) {
+  for (size_t i = 0; i < COUNTOF(frame_cases); ++i)
+    TEST_ASSERT_EQUAL_HEX32(frame_cases[i].frame, jb_serial_linux_frame(&frame_cases[i].format));
+}
+
+static void frame_formats(void) {
+  int master = -1, slave = -1;
+  const char *path = open_terminal(&master, &slave);
+
+  jb_serial_t *port = NULL;
+  TEST_ASSERT_EQUAL_INT(HAL_OK, jb_serial_open(path, 115200, &port));
+  TEST_ASSERT_EQUAL_INT(HAL_OK, jb_serial_set_hangup(port, false));
+  line_config_t config;
+  /* Input parity checks set by someone else end with the first format. */
+  TEST_ASSERT_EQUAL_INT(0, line_config(slave, &config));
+  config.c_iflag |= INPCK | ISTRIP;
+  TEST_ASSERT_EQUAL_INT(0, syscall(SYS_ioctl, slave, SET_CONFIG, &config));
+
+  /* A pseudo terminal forces CS8 without PARENB, so only PARODD and CSTOPB
+   * reach it unchanged. */
+  static const tcflag_t frame = PARODD | CSTOPB;
+  for (size_t i = 0; i < COUNTOF(frame_cases); ++i) {
+    const jb_serial_format_t *format = &frame_cases[i].format;
+    TEST_ASSERT_EQUAL_INT(HAL_OK, jb_serial_set_format(port, format));
+    TEST_ASSERT_EQUAL_INT(0, line_config(slave, &config));
+    TEST_ASSERT_EQUAL_HEX32(frame_cases[i].frame & frame, config.c_cflag & frame);
+    TEST_ASSERT_EQUAL_HEX32(CREAD | CLOCAL, config.c_cflag & (CREAD | CLOCAL | CRTSCTS | HUPCL));
+    TEST_ASSERT_EQUAL_HEX32(0, config.c_iflag & (INPCK | ISTRIP | IXON | IXOFF));
+    TEST_ASSERT_EQUAL_UINT32(format->baud, config.c_ispeed);
+    TEST_ASSERT_EQUAL_UINT32(format->baud, config.c_ospeed);
+  }
+
+  /* A rejected format leaves the last one in place. */
+  static const jb_serial_format_t invalid[] = {
+      {0, 8, JB_SERIAL_PARITY_NONE, 1},    {9600, 4, JB_SERIAL_PARITY_NONE, 1},
+      {9600, 9, JB_SERIAL_PARITY_NONE, 1}, {9600, 8, JB_SERIAL_PARITY_NONE, 0},
+      {9600, 8, JB_SERIAL_PARITY_NONE, 3}, {9600, 8, (jb_serial_parity_t)3, 1},
+  };
+  for (size_t i = 0; i < COUNTOF(invalid); ++i)
+    TEST_ASSERT_EQUAL_INT(HAL_EINVAL, jb_serial_set_format(port, &invalid[i]));
+  TEST_ASSERT_EQUAL_INT(HAL_EINVAL, jb_serial_set_format(port, NULL));
+  TEST_ASSERT_EQUAL_INT(0, line_config(slave, &config));
+  TEST_ASSERT_EQUAL_HEX32(0, config.c_cflag & frame);
+  TEST_ASSERT_EQUAL_UINT32(3000000, config.c_ospeed);
+
+  /* Bytes keep all eight bits after the changes. */
+  static const unsigned char message[] = {0x55, 0xaa, '\n'};
+  unsigned char buffer[8];
+  size_t count = 0;
+  TEST_ASSERT_EQUAL_INT((int)sizeof message, write(master, message, sizeof message));
+  TEST_ASSERT_EQUAL_INT(HAL_OK, jb_serial_read(port, buffer, sizeof buffer, 1000, &count));
+  TEST_ASSERT_EQUAL_UINT(sizeof message, count);
+  TEST_ASSERT_EQUAL_MEMORY(message, buffer, sizeof message);
+  jb_serial_close(port);
   TEST_ASSERT_EQUAL_INT(0, close(slave));
   TEST_ASSERT_EQUAL_INT(0, close(master));
 }
@@ -812,12 +908,15 @@ int main(void) {
   RUN_TEST(windows_usb_id);
   RUN_TEST(windows_location);
   RUN_TEST(windows_parent_serial);
+  RUN_TEST(windows_frames);
 #ifndef _WIN32
   RUN_TEST(python_realpath);
   RUN_TEST(sysfs_ports);
   RUN_TEST(pseudo_terminal);
   RUN_TEST(baud_rates);
   RUN_TEST(hangup_on_close);
+  RUN_TEST(linux_frames);
+  RUN_TEST(frame_formats);
 #endif
   return UNITY_END();
 }

@@ -75,6 +75,31 @@ hal_status_t jb_serial_visit(jb_serial_port_fn visit, void *context);
  * Baud must be positive and supported. Set *port to NULL on failure. */
 hal_status_t jb_serial_open(const char *device, uint32_t baud, jb_serial_t **port);
 
+/** Parity bit of a serial frame. */
+typedef enum {
+  JB_SERIAL_PARITY_NONE,
+  JB_SERIAL_PARITY_EVEN,
+  JB_SERIAL_PARITY_ODD
+} jb_serial_parity_t;
+
+/** Line speed and frame of a port, as baudrate, bytesize, parity and
+ * stopbits in pyserial. */
+typedef struct jb_serial_format {
+  uint32_t baud;     /**< Bits per second, positive. */
+  uint8_t data_bits; /**< 5 to 8. */
+  jb_serial_parity_t parity;
+  uint8_t stop_bits; /**< 1 or 2. */
+} jb_serial_format_t;
+
+/** Change the line speed and frame of an open port, as pyserial does when a
+ * setting changes: the port stays open and DTR, RTS, flow control and the
+ * hangup setting keep their state. The receiver passes a byte with a parity
+ * error on unchanged, as pyserial does. A USB bridge applies the setting to
+ * its own UART. HAL_EINVAL for a NULL argument or a field out of range, and
+ * for a format the driver rejects, such as 5 data bits with 2 stop bits on
+ * Windows. */
+hal_status_t jb_serial_set_format(jb_serial_t *port, const jb_serial_format_t *format);
+
 /** Set DTR and RTS. A driver without modem control can reject this request. */
 hal_status_t jb_serial_set_lines(jb_serial_t *port, bool dtr, bool rts);
 
@@ -89,7 +114,9 @@ hal_status_t jb_serial_set_hangup(jb_serial_t *port, bool hangup);
  * succeeds. Timeout is in milliseconds, at most INT32_MAX. A zero timeout
  * polls on reads and returns HAL_EAGAIN if no data is ready. A nonempty write
  * requires a positive timeout. A positive timeout with no progress returns
- * HAL_ETIMEOUT. The count is initialized to zero, including on error. */
+ * HAL_ETIMEOUT. A transfer that fails after moving bytes returns HAL_OK with
+ * their count, and the next call reports the failure. The count is
+ * initialized to zero, including on error. */
 hal_status_t jb_serial_read(jb_serial_t *port, void *data, size_t size, uint32_t timeout_ms,
                             size_t *count);
 hal_status_t jb_serial_write(jb_serial_t *port, const void *data, size_t size, uint32_t timeout_ms,

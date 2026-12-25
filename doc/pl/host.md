@@ -51,6 +51,12 @@ opuszcza obie linie (flaga HUPCL). Po `jb_serial_set_hangup(port, false)`
 linie zachowują ustawiony stan także po `jb_serial_close`. Windows nie ma
 takiego ustawienia i zwraca `HAL_EUNSUPPORTED`.
 
+`jb_serial_set_format` zmienia prędkość, liczbę bitów danych, parzystość
+i liczbę bitów stopu otwartego portu bez jego zamykania. DTR, RTS, kontrola
+przepływu i ustawienie hangup pozostają bez zmian. Bajt z błędem parzystości
+nadal trafia do `jb_serial_read`, tak jak w pyserial. Format odrzucony przez
+driver, np. 5 bitów danych z 2 bitami stopu na Windows, daje `HAL_EINVAL`.
+
 `jb_serial_read` i `jb_serial_write` zwracają status i zapisują liczbę
 przesłanych bajtów w `count`. Udana operacja może przesłać mniej bajtów niż
 żądano. Odczyt z timeoutem równym zero zwraca `HAL_EAGAIN`, gdy nie ma
