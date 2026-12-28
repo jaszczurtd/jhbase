@@ -28,9 +28,11 @@ endif()
 file(REMOVE_RECURSE "${jb_staging}")
 file(MAKE_DIRECTORY "${jb_staging}")
 find_program(jb_curl NAMES curl.exe curl REQUIRED)
+# The waits between attempts double from one second and add up to a minute,
+# which outlasts a short 503 of a server.
 foreach(component IN ITEMS NORMALIZATION LICENSE)
   execute_process(COMMAND "${jb_curl}" --disable --fail --location --silent --show-error
-    --proto =https --proto-redir =https --tlsv1.2 --connect-timeout 20 --max-time 120 --retry 2
+    --proto =https --proto-redir =https --tlsv1.2 --connect-timeout 20 --max-time 120 --retry 6
     --output "${jb_staging}/${UNICODE_TEST_${component}_FILE}" "${UNICODE_TEST_${component}_URL}"
     RESULT_VARIABLE rc)
   if(NOT rc EQUAL 0)
