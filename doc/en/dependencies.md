@@ -205,12 +205,12 @@ Measurements on boards use the firmware in `tests/device`, described in
 
 coreJSON and yyjson are pinned research snapshots described in
 [parser selection](parser-choice.md); neither is part of the portable library.
-Unity is a host test dependency. Valgrind, sanitizers, cppcheck and PMD CPD
-are quality tools, not runtime dependencies. Tool requirements and independent
+Unity is a host test dependency. Valgrind, sanitizers, cppcheck, PMD CPD,
+clang-tidy and Metrix++ are quality tools, not runtime dependencies. Tool requirements and independent
 Windows checks are listed in [testing](testing.md) and [Windows setup](windows.md).
 
-Unity, cppcheck, PMD, the RISC-V and Xtensa toolchains and the oldest supported
-CMake are pinned in the
+Unity, cppcheck, PMD, Metrix++, the RISC-V and Xtensa toolchains and the oldest
+supported CMake are pinned in the
 [third_party](../../third_party) `*_version.conf` files. The native installer
 fetches, verifies and builds them below `.build/tools`.
 Start it with [ensure_tools.sh](../../scripts/ensure_tools.sh) on Linux or
@@ -222,6 +222,8 @@ sources and builds `jb_install_tools` in the checkout's `.build` directory.
 `--check` builds a verifier in the same checkout using the C/C++ sources
 alone. It reads the installed tools and checks their pins offline. Worktrees
 can check the same tools root with their own verifier.
+Metrix++ is a Python program: the installer unpacks its pinned source archive
+and the complexity stage runs it with the system Python 3.
 
 Archive downloads honor `https_proxy` and `no_proxy` and their uppercase
 variants. The installer allows 30 seconds to connect and can retry a transfer

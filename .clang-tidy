@@ -1,0 +1,12 @@
+# clang-tidy runs in the complexity stage of runalltests.sh, for
+# readability-function-cognitive-complexity alone (SonarSource Cognitive
+# Complexity). tests/check_complexity.cmake compares the results with
+# tests/complexity_baseline.tsv. The threshold is the SonarSource C/C++
+# default (rule S3776). Increments inside macro expansions are ignored: in
+# the source, a macro call reads as one statement.
+Checks: '-*,readability-function-cognitive-complexity'
+CheckOptions:
+  readability-function-cognitive-complexity.Threshold: 25
+  readability-function-cognitive-complexity.IgnoreMacros: true
+  readability-function-cognitive-complexity.DescribeBasicIncrements: false
+WarningsAsErrors: ''

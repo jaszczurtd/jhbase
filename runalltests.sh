@@ -10,7 +10,7 @@ JB_JOBS=4
 JB_STAGE=""
 JB_COMMIT=""
 JB_PREPARE=0
-JB_STAGES=(host sanitizers memcheck fuzz freestanding comparison clean analysis quality)
+JB_STAGES=(host sanitizers memcheck fuzz freestanding comparison clean analysis complexity quality)
 while (($#)); do
   case "$1" in
     --stage) JB_STAGE="${2:?--stage needs a name}"; shift 2 ;;
@@ -93,6 +93,7 @@ for jb_name in "${JB_STAGES[@]}"; do
     clean) jb_stage_tools=(unity cmake-minimum utf8proc unicode-test libarchive zlib curl) ;;
     freestanding) jb_stage_tools=(riscv-toolchain xtensa-toolchain utf8proc) ;;
     analysis) jb_stage_tools=(cppcheck utf8proc libarchive curl) ;;
+    complexity) jb_stage_tools=(metrixpp unity utf8proc unicode-test libarchive zlib curl) ;;
     fuzz) jb_stage_tools=(utf8proc) ;;
     quality) jb_stage_tools=(pmd) ;;
     *) continue ;;
@@ -125,7 +126,7 @@ JB_UNITY="${JB_TOOLS}/Unity"
 
 cmake -P "${JB_ROOT}/cmake/dependencies.cmake"
 
-configure() {
+configure_tree() {
   local jb_dir="$1"; shift
   cmake -S "$JB_ROOT" -B "$jb_dir" -G Ninja \
     "-DJHBASE_HAL_ROOT=${JB_HAL}" "-DJHBASE_UNITY_ROOT=${JB_UNITY}" -DCMAKE_BUILD_TYPE=Release \
@@ -134,7 +135,11 @@ configure() {
     -DJHBASE_FUZZ=OFF -DJHBASE_COMPARE=OFF \
     -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ \
     -DCMAKE_C_FLAGS= -DCMAKE_CXX_FLAGS= "$@"
-  cmake --build "$jb_dir" -j "$JB_JOBS"
+}
+
+configure() {
+  configure_tree "$@"
+  cmake --build "$1" -j "$JB_JOBS"
 }
 
 host() {
@@ -329,6 +334,27 @@ analysis() {
   "${JB_TOOLS}/cppcheck/bin/cppcheck" \
     --enable=warning,style,performance,portability --error-exitcode=1 \
     --std=c++17 --language=c++ "-I${JB_ROOT}/include" "${JB_ROOT}"/src/host/*.cpp
+}
+
+# Cognitive complexity from clang-tidy over the compile database of a
+# configured tree, cyclomatic complexity from the pinned Metrix++; both
+# compared with tests/complexity_baseline.tsv.
+complexity() {
+  local jb_dir="${JB_GATE}/complexity" jb_pattern
+  local jb_metrixpp="${JB_TOOLS}/metrixpp/metrix++.py"
+  cmake -E rm -rf "$jb_dir"
+  configure_tree "${jb_dir}/build" -DJHBASE_UNICODE=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+  jb_pattern="$(printf '%s' "$JB_ROOT" | sed 's/[][\.*^$+?(){}|]/\\&/g')"
+  run-clang-tidy -p "${jb_dir}/build" -quiet -j "$JB_JOBS" \
+    "-header-filter=^${jb_pattern}/(include|src|tools)/" "^${jb_pattern}/(src|tools)/" \
+    > "${jb_dir}/clang-tidy.log" 2>&1 ||
+    { cat "${jb_dir}/clang-tidy.log" >&2; return 1; }
+  # -B keeps the interpreter from writing bytecode into the sealed tool tree.
+  cmake "-DJB_ROOT=${JB_ROOT}" "-DJB_OUTPUT=${jb_dir}/report" \
+    "-DJB_METRIXPP=python3;-B;-E;-s;${jb_metrixpp}" \
+    "-DJB_TIDY_LOGS=${jb_dir}/clang-tidy.log" \
+    "-DJB_COMPILE_DATABASE=${jb_dir}/build/compile_commands.json" \
+    -P "${JB_ROOT}/tests/check_complexity.cmake"
 }
 
 quality() {

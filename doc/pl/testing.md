@@ -15,16 +15,23 @@ wyłącznie własną kopię źródeł.
 | `comparison` | Przypięte porównanie coreJSON/yyjson z instrumentacją źródeł upstream i właściwego parsera. |
 | `clean` | Pierwszy configure/build/test w kopii źródeł ze spacjami, bez stanu buildu, potem build przyrostowy; wszystko najstarszym obsługiwanym CMake (`third_party/cmake_minimum_version.conf`). Każde `cmake_minimum_required` musi deklarować tę wersję. |
 | `analysis` | cppcheck w wersji z `third_party/cppcheck_version.conf` sprawdza przenośne moduły C i hostowe moduły C11/C++17. |
+| `complexity` | Złożoność kognitywna z clang-tidy (`readability-function-cognitive-complexity`, próg 25 w `.clang-tidy`) i cyklomatyczna z Metrix++ przypiętego w `third_party/metrixpp_version.conf` (limit 15 w `tests/complexity.json`), dla `include`, `src` i `tools`. Etap pada, gdy funkcja nowo przekracza limit albo jest bardziej złożona, niż zapisuje `tests/complexity_baseline.tsv`. |
 | `quality` | Składnia Bash, clang-format, whitespace źródeł, PMD CPD dla własnego kodu produkcyjnego, testów i przykładów oraz hooki Git sprawdzane w tymczasowym repozytorium (`tests/check_hooks.sh`). |
+
+Lista odniesienia złożoności wymienia funkcje, które przekraczały limit przy
+dodaniu etapu. Po zamierzonej zmianie zastąp ją plikiem
+`.build/gate/complexity/report/complexity_baseline.tsv`; `report.txt` obok
+niego podaje różnice. clang-tidy mierzy źródła tak, jak kompiluje je build
+Linuksa, więc kod wewnątrz `#ifdef _WIN32` liczy tylko Metrix++.
 
 Profile freestanding obejmują Cortex-M0+ (RP2040), M33 (RP2350 ARM, softfp),
 M4 (STM32G474, hard-float), RP2350 RISC-V i ESP32-S3 (Xtensa). Każdy używa
 flag maszynowych firmware swojej platformy.
 
 Potrzebne narzędzia systemowe to CMake, Ninja, GCC/G++, Clang/Clang++ 18
-z libFuzzer, Valgrind, arm-none-eabi GCC/G++ z newlib i libstdc++, binutils, Java, clang-format, ripgrep,
+z libFuzzer, Valgrind, arm-none-eabi GCC/G++ z newlib i libstdc++, binutils, Java, clang-format, clang-tidy z run-clang-tidy, Python 3, ripgrep,
 curl, tar, Git, pakiet deweloperski OpenSSL oraz systemowe certyfikaty CA.
-Unity, cppcheck, PMD, toolchainy RISC-V i Xtensa
+Unity, cppcheck, PMD, Metrix++, toolchainy RISC-V i Xtensa
 oraz najstarszy obsługiwany CMake są przypięte w `third_party/*_version.conf`; `./scripts/ensure_tools.sh` instaluje je
 w `.build/tools`, sprawdzając rewizje i sumy SHA-256. Bramka tylko sprawdza
 ich obecność; `--tools-root` albo `JHBASE_TOOLS_ROOT` wskazuje inne miejsce.

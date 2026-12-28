@@ -14,7 +14,14 @@ corpora stay below `.build/gate`; the `clean` stage replaces only its own copy.
 | `comparison` | Run the pinned coreJSON/yyjson comparison with instrumented upstream sources and the production parser. |
 | `clean` | First configure/build/test from a source copy with spaces and no build state, then an incremental build, all with the oldest supported CMake (`third_party/cmake_minimum_version.conf`); every `cmake_minimum_required` must declare that version. |
 | `analysis` | The cppcheck build pinned by `third_party/cppcheck_version.conf`, checking portable C and host C11/C++17 modules. |
+| `complexity` | Cognitive complexity from clang-tidy (`readability-function-cognitive-complexity`, threshold 25 in `.clang-tidy`) and cyclomatic complexity from the Metrix++ pinned by `third_party/metrixpp_version.conf` (limit 15 in `tests/complexity.json`), over `include`, `src` and `tools`. The stage fails when a function is newly above a limit or more complex than `tests/complexity_baseline.tsv` records. |
 | `quality` | Shell syntax, clang-format, source whitespace, PMD CPD over owned production/test/example code, and the git hooks exercised in a scratch repository (`tests/check_hooks.sh`). |
+
+The complexity baseline lists the functions that were above a limit when the
+stage was added. After an intended change, replace it with
+`.build/gate/complexity/report/complexity_baseline.tsv`; `report.txt` beside
+it names the differences. clang-tidy measures the sources as the Linux build
+compiles them, so code inside `#ifdef _WIN32` counts for Metrix++ alone.
 
 Freestanding profiles cover Cortex-M0+ (RP2040), M33 (RP2350 ARM, softfp),
 M4 (STM32G474, hard-float), RP2350 RISC-V and ESP32-S3 (Xtensa). Each uses
@@ -28,9 +35,9 @@ Freestanding links every profile with and without NFC, checking both for
 allocation symbols. Windows also tests both module settings per architecture.
 
 Required system tools are CMake, Ninja, GCC/G++, Clang/Clang++ 18 with
-libFuzzer, Valgrind, arm-none-eabi GCC/G++ with newlib and libstdc++, binutils, Java, clang-format, ripgrep,
+libFuzzer, Valgrind, arm-none-eabi GCC/G++ with newlib and libstdc++, binutils, Java, clang-format, clang-tidy with run-clang-tidy, Python 3, ripgrep,
 curl, tar, Git, the OpenSSL development package and the system CA certificates.
-Unity, cppcheck, PMD, the RISC-V and Xtensa
+Unity, cppcheck, PMD, Metrix++, the RISC-V and Xtensa
 toolchains and the oldest supported CMake are pinned in `third_party/*_version.conf` and installed below `.build/tools` by
 `./scripts/ensure_tools.sh`, which verifies revisions and SHA-256 sums.
 The gate only checks that they are present; `--tools-root` or

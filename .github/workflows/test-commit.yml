@@ -80,6 +80,7 @@ jobs:
             freestanding) packages+=(gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-dev ripgrep) ;;
             comparison) packages+=(gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi) ;;
             analysis) packages+=(make) ;;
+            complexity) packages+=(clang-tidy python3) ;;
             quality) packages+=(clang-format default-jre-headless unzip) ;;
           esac
           # All stage packages come from Ubuntu. Keep runner image repositories
@@ -120,6 +121,9 @@ jobs:
             jhbase/.build/gate/**/object-sizes.txt
             jhbase/.build/gate/**/linked-probe-size.txt
             jhbase/.build/gate/*-cpd.txt
+            jhbase/.build/gate/complexity/clang-tidy.log
+            jhbase/.build/gate/complexity/report/report.txt
+            jhbase/.build/gate/complexity/report/complexity_baseline.tsv
 
   windows:
     name: MSVC (${{ matrix.architecture }})

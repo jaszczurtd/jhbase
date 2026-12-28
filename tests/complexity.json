@@ -1,0 +1,8 @@
+{
+  "roots": ["include", "src", "tools"],
+  "extensions": [".c", ".cpp", ".h"],
+  "excludedPathParts": [".build"],
+  "excludedPrefixes": [],
+  "cyclomaticLimit": 15,
+  "baseline": "tests/complexity_baseline.tsv"
+}

@@ -24,12 +24,13 @@ file(SHA256 "${archive}" digest)
 file(CONFIGURE OUTPUT "${source}/third_party/pmd_version.conf" NEWLINE_STYLE CRLF @ONLY
   CONTENT "PMD_VERSION=@version@\nPMD_URL=https://example.invalid/pmd.zip?release=1\nPMD_SHA256=@digest@\n")
 
+set(tool pmd)
 function(run_installer program expected diagnostic)
   execute_process(COMMAND "${program}" ${ARGN} --source-root "${source}"
-    --tools-root "${cache}" --cmake "${CMAKE_COMMAND}" --git "${CMAKE_COMMAND}" pmd
+    --tools-root "${cache}" --cmake "${CMAKE_COMMAND}" --git "${CMAKE_COMMAND}" "${tool}"
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
   if(NOT result STREQUAL "${expected}" OR NOT "${output}${error}" MATCHES "${diagnostic}")
-    message(FATAL_ERROR "PMD installer returned ${result}, expected ${expected} (${diagnostic}).\n${output}${error}")
+    message(FATAL_ERROR "The ${tool} installer returned ${result}, expected ${expected} (${diagnostic}).\n${output}${error}")
   endif()
 endfunction()
 
@@ -72,6 +73,31 @@ if(UNIX)
 endif()
 file(WRITE "${cache}/pmd/${jar}" "modified jar\n")
 run_installer("${JB_INSTALLER_EXE}" 1 "Pinned pmd is not ready" --check)
+run_installer("${JB_FIXTURE_INSTALLER}" 0 "Pinned tools ready")
+run_installer("${JB_INSTALLER_EXE}" 0 "Pinned tools ready" --check)
+
+# Metrix++: a source archive with one root directory, run by the system Python.
+set(tool metrixpp)
+set(layout "metrixplusplus-fixture")
+file(WRITE "${assets}/${layout}/metrix++.py" "print('fixture')\n")
+file(WRITE "${assets}/${layout}/metrixpp/metrixpp.py" "pass\n")
+set(archive "${JB_TEST_ROOT}/metrixpp.tar.gz")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E tar czf "${archive}" "${layout}"
+  WORKING_DIRECTORY "${assets}" COMMAND_ERROR_IS_FATAL ANY)
+file(SHA256 "${archive}" digest)
+file(CONFIGURE OUTPUT "${source}/third_party/metrixpp_version.conf" NEWLINE_STYLE LF @ONLY
+  CONTENT "METRIXPP_VERSION=@version@\nMETRIXPP_URL=https://example.invalid/metrixpp.tar.gz\nMETRIXPP_SHA256=@digest@\n")
+run_installer("${JB_INSTALLER_EXE}" 1 "Pinned metrixpp is not ready" --check)
+file(COPY "${archive}" DESTINATION "${cache}/downloads")
+run_installer("${JB_FIXTURE_INSTALLER}" 0 "Pinned tools ready")
+run_installer("${JB_INSTALLER_EXE}" 0 "Pinned tools ready" --check)
+if(NOT EXISTS "${cache}/metrixpp/metrix++.py" OR NOT EXISTS "${cache}/metrixpp/metrixpp/metrixpp.py")
+  message(FATAL_ERROR "The Metrix++ archive root was not unpacked into ${cache}/metrixpp")
+endif()
+file(APPEND "${cache}/metrixpp/metrixpp/metrixpp.py" "changed\n")
+run_installer("${JB_INSTALLER_EXE}" 1 "Pinned metrixpp is not ready" --check)
+file(REMOVE "${cache}/metrixpp/metrix++.py")
+run_installer("${JB_INSTALLER_EXE}" 1 "Pinned metrixpp is not ready" --check)
 run_installer("${JB_FIXTURE_INSTALLER}" 0 "Pinned tools ready")
 run_installer("${JB_INSTALLER_EXE}" 0 "Pinned tools ready" --check)
 

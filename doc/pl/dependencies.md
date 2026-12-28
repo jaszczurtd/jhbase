@@ -209,13 +209,13 @@ w `tests/device`, opisanego w [testach](testing.md#pomiary-na-urządzeniach).
 
 coreJSON i yyjson to przypięte źródła badawcze opisane przy
 [wyborze parsera](parser-choice.md); żaden nie należy do przenośnej biblioteki.
-Unity jest zależnością testów hostowych. Valgrind, sanitizery, cppcheck i PMD CPD
-są narzędziami kontroli jakości, bez udziału w runtime. Wymagania narzędzi
+Unity jest zależnością testów hostowych. Valgrind, sanitizery, cppcheck, PMD CPD,
+clang-tidy i Metrix++ są narzędziami kontroli jakości, bez udziału w runtime. Wymagania narzędzi
 i osobne kontrole Windows opisują [testy](testing.md) oraz
 [przygotowanie Windows](windows.md).
 
-Unity, cppcheck, PMD, toolchainy RISC-V i Xtensa oraz najstarszy obsługiwany
-CMake mają piny w plikach `*_version.conf` w [third_party](../../third_party).
+Unity, cppcheck, PMD, Metrix++, toolchainy RISC-V i Xtensa oraz najstarszy
+obsługiwany CMake mają piny w plikach `*_version.conf` w [third_party](../../third_party).
 Natywny instalator pobiera je, weryfikuje i buduje w `.build/tools`.
 Uruchom [ensure_tools.sh](../../scripts/ensure_tools.sh) na Linuksie lub
 [ensure_tools.ps1](../../scripts/ensure_tools.ps1) na Windows. Oba tryby
@@ -226,6 +226,8 @@ po czym buduje `jb_install_tools` w `.build` bieżącego checkoutu. `--check`
 buduje w tym checkoutcie weryfikator wyłącznie ze źródeł C/C++ i sprawdza
 zainstalowane narzędzia oraz ich piny offline. Worktree mogą sprawdzać ten
 sam katalog narzędzi własnymi weryfikatorami.
+Metrix++ jest programem w Pythonie: instalator rozpakowuje jego przypięte
+archiwum źródeł, a etap złożoności uruchamia je systemowym Pythonem 3.
 
 Pobieranie archiwów uwzględnia `https_proxy` i `no_proxy` oraz ich warianty
 pisane wielkimi literami. Instalator czeka 30 sekund na połączenie i może

@@ -25,9 +25,9 @@
 #endif
 
 static const char *const tool_names[] = {
-    "unity",         "cppcheck", "pmd",          "riscv-toolchain", "xtensa-toolchain",
-    "cmake-minimum", "utf8proc", "unicode-test", "libarchive",      "zlib",
-    "curl"};
+    "unity",           "cppcheck",         "pmd",           "metrixpp",
+    "riscv-toolchain", "xtensa-toolchain", "cmake-minimum", "utf8proc",
+    "unicode-test",    "libarchive",       "zlib",          "curl"};
 JB_STATIC_ASSERT(COUNTOF(tool_names) == JB_TOOL_COUNT, "one name per tool");
 
 const char *jb_tool_name(jb_tool_id_t id) { return tool_names[id]; }
@@ -478,6 +478,13 @@ typedef struct {
   const char *digest;
 } archive_tool_t;
 
+/* A script the system interpreter runs: the sealed contents are the pinned release. */
+static hal_status_t check_script_tool(const char *directory, void *context) {
+  const archive_tool_t *work = context;
+  const hal_status_t integrity = jb_tool_archive_contents(directory, true, work->tool->canceled);
+  return integrity == HAL_OK ? regular_in(directory, work->binary) : integrity;
+}
+
 static hal_status_t check_arch_tool(const char *directory, void *context) {
   const archive_tool_t *work = context;
   const hal_status_t integrity = jb_tool_archive_contents(directory, true, work->tool->canceled);
@@ -682,9 +689,11 @@ static hal_status_t install_archive_tool(archive_tool_t *work, const char *stamp
   const char *name = jb_tool_name(work->id);
   char *destination = jb_tool_path(work->tool->tools_root, name);
   bool changed = false;
-  hal_status_t status = destination ? publish(work->tool, destination, stamp, prepare_archive_tool,
-                                              check_arch_tool, work, &changed)
-                                    : HAL_ENOMEM;
+  hal_status_t status =
+      destination ? publish(work->tool, destination, stamp, prepare_archive_tool,
+                            work->id == JB_TOOL_METRIXPP ? check_script_tool : check_arch_tool,
+                            work, &changed)
+                  : HAL_ENOMEM;
   if (status == HAL_OK && changed)
     fprintf(work->tool->log_to_stderr ? stderr : stdout, "%s %s ready: %s/%s\n", name,
             work->version, destination, work->binary);
@@ -694,21 +703,38 @@ static hal_status_t install_archive_tool(archive_tool_t *work, const char *stamp
   return status;
 }
 
-static hal_status_t install_pmd(const jb_tool_options_t *tool) {
+typedef struct {
+  const char *file;
+  const char *version;
+  const char *url;
+  const char *digest;
+} plain_pin_t;
+
+static const plain_pin_t plain_pins[] = {
+    {"third_party/pmd_version.conf", "PMD_VERSION", "PMD_URL", "PMD_SHA256"},
+    {"third_party/metrixpp_version.conf", "METRIXPP_VERSION", "METRIXPP_URL", "METRIXPP_SHA256"},
+};
+JB_STATIC_ASSERT(COUNTOF(plain_pins) == JB_TOOL_METRIXPP - JB_TOOL_PMD + 1,
+                 "one manifest per archive shared by every host");
+
+static hal_status_t install_plain(const jb_tool_options_t *tool, jb_tool_id_t id) {
+  const plain_pin_t *pin = &plain_pins[id - JB_TOOL_PMD];
   pin_field_t fields[] = {
-      {"PMD_VERSION", NULL}, {"PMD_URL", NULL}, {"PMD_SHA256", NULL}, {NULL, NULL}};
-  hal_status_t status = read_pin(tool, "third_party/pmd_version.conf", fields);
+      {pin->version, NULL}, {pin->url, NULL}, {pin->digest, NULL}, {NULL, NULL}};
+  hal_status_t status = read_pin(tool, pin->file, fields);
   const char *version = fields[0].value, *url = fields[1].value, *digest = fields[2].value;
   char *binary = NULL, *stamp = NULL;
   if (status == HAL_OK && !filename_token(version))
     status = HAL_ECONFIG;
   if (status == HAL_OK) {
-    binary = format("pmd-bin-%s/bin/%s", version, windows(tool->host) ? "pmd.bat" : "pmd");
-    stamp = format("pmd|%s|%s", version, digest);
+    binary = id == JB_TOOL_PMD
+                 ? format("pmd-bin-%s/bin/%s", version, windows(tool->host) ? "pmd.bat" : "pmd")
+                 : format("metrix++.py");
+    stamp = format("%s|%s|%s", jb_tool_name(id), version, digest);
     if (!binary || !stamp)
       status = HAL_ENOMEM;
   }
-  archive_tool_t work = {tool, JB_TOOL_PMD, version, NULL, binary, url, digest};
+  archive_tool_t work = {tool, id, version, NULL, binary, url, digest};
   if (status == HAL_OK)
     status = install_archive_tool(&work, stamp);
   free(stamp);
@@ -834,8 +860,8 @@ hal_status_t jb_tool_run(jb_tool_id_t id, const jb_tool_options_t *options) {
     status = install_unity(tool);
   else if (id == JB_TOOL_CPPCHECK)
     status = install_cppcheck(tool);
-  else if (id == JB_TOOL_PMD)
-    status = install_pmd(tool);
+  else if (id <= JB_TOOL_METRIXPP)
+    status = install_plain(tool, id);
   else if (id <= JB_TOOL_CMAKE_MINIMUM)
     status = install_arch(tool, id);
   else
