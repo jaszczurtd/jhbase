@@ -146,7 +146,8 @@ hal_status_t jb_download_info(jb_download_info_t *out);
  * an unreadable ca_file; HAL_EPERM for a URL or redirect other than https;
  * HAL_EAUTH when TLS verification rejects the server (certificate, host name,
  * revocation) or for HTTP 401, 403 and 407 (also from the proxy); HAL_ENOENT for HTTP 404 and 410
- * or an unknown host; HAL_EAGAIN for the transient HTTP statuses above;
+ * or an unknown host; HAL_EAGAIN for the transient HTTP statuses above or when
+ * the system cannot start the transfer thread now;
  * HAL_EPROTO for another HTTP status, another TLS handshake failure or a
  * protocol failure; HAL_EOVERFLOW for max_bytes or max_redirects;
  * HAL_ETIMEOUT; HAL_ECANCELED; HAL_ENOMEM; HAL_EUNSUPPORTED for an option the

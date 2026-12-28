@@ -45,7 +45,7 @@ Optional Unicode normalization and character properties use
 `JHBASE_UNICODE=ON` and `jb::unicode`; see [Unicode](doc/en/api.md#unicode).
 JSON Pointer locates values and writes node paths through
 [json_pointer.h](include/jb/json_pointer.h).
-Host files, processes and owned JSON configuration trees use `JHBASE_HOST=ON`
+Host files, processes, threads and owned JSON configuration trees use `JHBASE_HOST=ON`
 and `jb::host`; see [host operations](doc/en/host.md). ZIP and tar.gz
 extraction adds `JHBASE_ARCHIVE=ON` and `jb::archive`; see
 [archive extraction](doc/en/archive.md). HTTPS downloads add

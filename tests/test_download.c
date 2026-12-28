@@ -9,6 +9,7 @@
 #ifdef JB_TEST_INSTALLER
 #include "jb/installer_source.h"
 #endif
+#include "jb/thread.h"
 #include "unity.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -113,6 +114,17 @@ int __wrap_getaddrinfo(const char *node, const char *service, const struct addri
 }
 
 /* fsync of a regular file fails while set: the publish step of the writer. */
+#ifdef JB_TEST_WRAPS_THREAD_START
+/* Not HAL_NONE: jb_thread_start fails with this status. */
+static hal_status_t fail_thread_start;
+hal_status_t __real_jb_thread_start(jb_thread_t *thread, jb_thread_fn entry, void *context);
+hal_status_t __wrap_jb_thread_start(jb_thread_t *thread, jb_thread_fn entry, void *context);
+hal_status_t __wrap_jb_thread_start(jb_thread_t *thread, jb_thread_fn entry, void *context) {
+  return fail_thread_start != HAL_NONE ? fail_thread_start
+                                       : __real_jb_thread_start(thread, entry, context);
+}
+#endif
+
 int __real_fsync(int descriptor);
 static int fail_fsync_errno;
 int __wrap_fsync(int descriptor);
@@ -822,6 +834,27 @@ static void test_size_limits(void) {
 }
 
 #ifdef __linux__
+#ifdef JB_TEST_WRAPS_THREAD_START
+/* The transfer thread cannot start: the status of jb_thread_start is the
+ * status of the download, and nothing is left behind. */
+static void test_a_refused_transfer_thread_is_reported(void) {
+  static const hal_status_t refusals[] = {HAL_ENOMEM, HAL_EAGAIN};
+  char directory[4096], file[4096], address[512];
+  jb_download_options_t options = defaults();
+  jb_download_result_t result;
+  destination(directory, sizeof(directory), file, sizeof(file), "thread refused");
+  url(address, sizeof(address), hf_tls_port(good), "large");
+  for (size_t index = 0; index < COUNTOF(refusals); ++index) {
+    fail_thread_start = refusals[index];
+    const hal_status_t status = jb_download_file(address, file, &options, &result);
+    fail_thread_start = HAL_NONE;
+    TEST_ASSERT_EQUAL(refusals[index], status);
+    TEST_ASSERT_EQUAL_STRING("cannot start a transfer thread", result.message);
+    assert_entries(directory, 0u);
+  }
+}
+#endif
+
 static void test_write_failure_is_final_and_cleaned_up(void) {
   char directory[4096], file[4096], address[512];
   jb_download_options_t options = defaults();
@@ -1334,6 +1367,9 @@ int main(int argc, char **argv) {
   RUN_TEST(test_cancellation_removes_the_partial_file);
   RUN_TEST(test_size_limits);
 #ifdef __linux__
+#ifdef JB_TEST_WRAPS_THREAD_START
+  RUN_TEST(test_a_refused_transfer_thread_is_reported);
+#endif
   RUN_TEST(test_write_failure_is_final_and_cleaned_up);
   RUN_TEST(test_sigpipe_during_a_transfer_is_consumed);
   RUN_TEST(test_publish_failure_keeps_the_previous_destination);

@@ -184,7 +184,7 @@ function(consumer name prefix library)
       string(APPEND code "#include <jb/unicode.h>\n")
     endif()
     if(JB_HOST)
-      string(APPEND code "#include <jb/file.h>\n#include <jb/process.h>\n#include <jb/json_tree.h>\n#include <jb/filesystem.h>\n#include <jb/serial.h>\n")
+      string(APPEND code "#include <jb/file.h>\n#include <jb/process.h>\n#include <jb/json_tree.h>\n#include <jb/filesystem.h>\n#include <jb/serial.h>\n#include <jb/thread.h>\n")
     endif()
     if(JB_ARCHIVE)
       string(APPEND code "#include <jb/archive.h>\n")
@@ -230,7 +230,10 @@ function(consumer name prefix library)
         "  if (jb_file_lock_acquire(lock_path, 0, cancel, 0, &lock) != HAL_ECANCELED) return 7;\n"
         "  jb_process_result_t process;\n"
         "  if (jb_process_run(0, &process) != HAL_EINVAL || process.started) return 5;\n"
-        "  if (jb_serial_visit(0, 0) != HAL_EINVAL) return 15;\n")
+        "  if (jb_serial_visit(0, 0) != HAL_EINVAL) return 15;\n"
+        "  static jb_mutex_t probe_lock = JB_MUTEX_INIT;\n"
+        "  jb_mutex_lock(&probe_lock);\n  jb_mutex_unlock(&probe_lock);\n"
+        "  if (jb_thread_start(0, 0, 0) != HAL_EINVAL) return 17;\n")
     endif()
     string(APPEND code "  size_t bad = 0;\n"
       "  if (status == HAL_OK) status = jb_utf8_validate(text, 2u, &bad);\n")

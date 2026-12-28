@@ -16,6 +16,11 @@ if(@JHBASE_HOST@ AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/jhbaseFilesystemTargets.c
   include("${CMAKE_CURRENT_LIST_DIR}/jhbaseFilesystemTargets.cmake")
 endif()
 if(@JHBASE_HOST@ AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/jhbaseHostTargets.cmake")
+  if(NOT WIN32)
+    # jb::host runs jb/thread.h on POSIX threads.
+    include(CMakeFindDependencyMacro)
+    find_dependency(Threads)
+  endif()
   include("${CMAKE_CURRENT_LIST_DIR}/jhbaseHostTargets.cmake")
 endif()
 if(@JHBASE_ARCHIVE@ AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/jhbaseArchiveTargets.cmake")

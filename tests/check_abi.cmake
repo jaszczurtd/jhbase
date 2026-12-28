@@ -5,6 +5,10 @@ set(includes "#include \"jb/json.h\"\n#include \"jb/utf8.h\"\n#include \"jb/json
 string(APPEND includes "#include \"jb/file.h\"\n#include \"jb/process.h\"\n#include \"jb/json_tree.h\"\n")
 string(APPEND includes "#include \"jb/endian.h\"\n#include \"jb/sha256.h\"\n")
 string(APPEND includes "#include \"jb/allocator.h\"\n#include \"jb/string.h\"\n#include \"jb/vector.h\"\n#include \"jb/map.h\"\n#include \"jb/filesystem.h\"\n")
+# jb/thread.h holds native lock objects, so only a host compiler can read it.
+if("${JB_FLAGS}" STREQUAL "")
+  string(APPEND includes "#include \"jb/thread.h\"\n")
+endif()
 
 function(probe name source should_pass language)
   if(language STREQUAL "CXX")

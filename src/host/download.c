@@ -5,26 +5,16 @@
 #include "jb/download.h"
 #include "jb/array.h"
 #include "jb/file.h"
+#include "jb/thread.h"
 #include "jb/utf8.h"
 #include <curl/curl.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <process.h>
-#include <windows.h>
-typedef SRWLOCK jd_lock_t;
-typedef CONDITION_VARIABLE jd_cond_t;
-#else
-#include <pthread.h>
+#ifndef _WIN32
 #include <signal.h>
 #include <time.h>
-typedef pthread_mutex_t jd_lock_t;
-typedef pthread_cond_t jd_cond_t;
 #endif
 
 /* Longest wait between two polls of cancellation and of the time limits, and
@@ -43,8 +33,8 @@ typedef struct {
  * limits. The calling thread keeps the callbacks and the limits; when it gives
  * up first, it marks the job abandoned and the worker cleans up later. */
 typedef struct {
-  jd_lock_t lock;
-  jd_cond_t changed;
+  jb_mutex_t lock;
+  jb_cond_t changed;
   unsigned refs; /* the caller and the worker */
   bool stop, done, abandoned, connected, overflow;
   uint64_t bytes, expected, retry_after_ms, last_activity_ms;
@@ -61,82 +51,9 @@ typedef struct {
 } jd_job_t;
 
 /* Worker threads still running, also abandoned ones; global cleanup waits. */
-#ifdef _WIN32
-static jd_lock_t jd_workers_lock = SRWLOCK_INIT;
-static jd_cond_t jd_workers_idle = CONDITION_VARIABLE_INIT;
-#else
-static jd_lock_t jd_workers_lock = PTHREAD_MUTEX_INITIALIZER;
-static jd_cond_t jd_workers_idle = PTHREAD_COND_INITIALIZER;
-#endif
+static jb_mutex_t jd_workers_lock = JB_MUTEX_INIT;
+static jb_cond_t jd_workers_idle = JB_COND_INIT;
 static unsigned long jd_workers;
-
-static void jd_lock(jd_lock_t *lock) {
-#ifdef _WIN32
-  AcquireSRWLockExclusive(lock);
-#else
-  (void)pthread_mutex_lock(lock);
-#endif
-}
-
-static void jd_unlock(jd_lock_t *lock) {
-#ifdef _WIN32
-  ReleaseSRWLockExclusive(lock);
-#else
-  (void)pthread_mutex_unlock(lock);
-#endif
-}
-
-static void jd_notify(jd_cond_t *condition) {
-#ifdef _WIN32
-  WakeAllConditionVariable(condition);
-#else
-  (void)pthread_cond_broadcast(condition);
-#endif
-}
-
-/* Wait for a notification or at most milliseconds; spurious wakeups return. */
-static void jd_wait_for(jd_cond_t *condition, jd_lock_t *lock, uint32_t milliseconds) {
-#ifdef _WIN32
-  (void)SleepConditionVariableSRW(condition, lock, milliseconds, 0);
-#else
-  struct timespec until;
-  (void)clock_gettime(CLOCK_MONOTONIC, &until);
-  until.tv_sec += (time_t)(milliseconds / 1000u);
-  until.tv_nsec += (long)(milliseconds % 1000u) * 1000000L;
-  if (until.tv_nsec >= 1000000000L) {
-    until.tv_sec += 1;
-    until.tv_nsec -= 1000000000L;
-  }
-  (void)pthread_cond_timedwait(condition, lock, &until);
-#endif
-}
-
-/* A fine monotonic clock: a coarse Windows tick could read before the deadline
- * after libcurl's own timer already ended the attempt. */
-static uint64_t jd_now_ms(void) {
-#ifdef _WIN32
-  LARGE_INTEGER counter, frequency;
-  (void)QueryPerformanceCounter(&counter);
-  (void)QueryPerformanceFrequency(&frequency);
-  const uint64_t ticks = (uint64_t)counter.QuadPart, rate = (uint64_t)frequency.QuadPart;
-  return ticks / rate * 1000u + ticks % rate * 1000u / rate;
-#else
-  struct timespec now;
-  (void)clock_gettime(CLOCK_MONOTONIC, &now);
-  return (uint64_t)now.tv_sec * 1000u + (uint64_t)now.tv_nsec / 1000000u;
-#endif
-}
-
-static void jd_sleep_ms(uint32_t milliseconds) {
-#ifdef _WIN32
-  Sleep(milliseconds);
-#else
-  struct timespec duration = {(time_t)(milliseconds / 1000u),
-                              (long)(milliseconds % 1000u) * 1000000L};
-  while (nanosleep(&duration, &duration) != 0) {
-  }
-#endif
-}
 
 /* curl takes long values, which have 32 bits on Windows. */
 static long jd_long_value(uint64_t value) {
@@ -154,39 +71,25 @@ static bool jd_canceled(const jb_download_options_t *options) {
 }
 
 static bool jd_job_init(jd_job_t *job) {
-#ifdef _WIN32
-  InitializeSRWLock(&job->lock);
-  InitializeConditionVariable(&job->changed);
-  return true;
-#else
-  pthread_condattr_t attributes;
-  if (pthread_condattr_init(&attributes) != 0)
+  if (jb_cond_init(&job->changed) != HAL_OK)
     return false;
-  const bool condition = pthread_condattr_setclock(&attributes, CLOCK_MONOTONIC) == 0 &&
-                         pthread_cond_init(&job->changed, &attributes) == 0;
-  (void)pthread_condattr_destroy(&attributes);
-  if (!condition)
-    return false;
-  if (pthread_mutex_init(&job->lock, NULL) != 0) {
-    (void)pthread_cond_destroy(&job->changed);
+  if (jb_mutex_init(&job->lock) != HAL_OK) {
+    jb_cond_destroy(&job->changed);
     return false;
   }
   return true;
-#endif
 }
 
 static void jd_job_destroy(jd_job_t *job) {
-#ifndef _WIN32
-  (void)pthread_mutex_destroy(&job->lock);
-  (void)pthread_cond_destroy(&job->changed);
-#endif
+  jb_mutex_destroy(&job->lock);
+  jb_cond_destroy(&job->changed);
   free(job);
 }
 
 static void jd_job_release(jd_job_t *job) {
-  jd_lock(&job->lock);
+  jb_mutex_lock(&job->lock);
   const bool last = --job->refs == 0u;
-  jd_unlock(&job->lock);
+  jb_mutex_unlock(&job->lock);
   if (last)
     jd_job_destroy(job);
 }
@@ -201,13 +104,13 @@ static size_t jd_write(char *data, size_t size, size_t count, void *context) {
   /* Also the bytes a failed append stored before its error. */
   uint64_t stored = 0;
   (void)jb_file_writer_size(job->writer, &stored);
-  jd_lock(&job->lock);
+  jb_mutex_lock(&job->lock);
   if (job->watch_activity && stored > job->bytes)
-    job->last_activity_ms = jd_now_ms();
+    job->last_activity_ms = jb_monotonic_ms();
   job->bytes = stored;
   if (status != HAL_OK)
     job->write_status = status;
-  jd_unlock(&job->lock);
+  jb_mutex_unlock(&job->lock);
   return status == HAL_OK ? length : CURL_WRITEFUNC_ERROR;
 }
 
@@ -219,9 +122,9 @@ static size_t jd_header(char *data, size_t size, size_t count, void *context) {
   jd_job_t *job = context;
   const size_t length = size * count;
   if (job->watch_activity && length != 0u) {
-    jd_lock(&job->lock);
-    job->last_activity_ms = jd_now_ms();
-    jd_unlock(&job->lock);
+    jb_mutex_lock(&job->lock);
+    job->last_activity_ms = jb_monotonic_ms();
+    jb_mutex_unlock(&job->lock);
   }
   if (length == 0u || length > 2u || (data[0] != '\r' && data[0] != '\n'))
     return length;
@@ -232,10 +135,10 @@ static size_t jd_header(char *data, size_t size, size_t count, void *context) {
       curl_easy_getinfo(job->handle, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T, &announced) != CURLE_OK ||
       announced < 0 || (uint64_t)announced <= job->max_bytes)
     return length;
-  jd_lock(&job->lock);
+  jb_mutex_lock(&job->lock);
   job->overflow = true;
   job->expected = (uint64_t)announced;
-  jd_unlock(&job->lock);
+  jb_mutex_unlock(&job->lock);
   return 0u;
 }
 
@@ -306,9 +209,9 @@ static CURLcode jd_multi_error(CURLMcode code) {
 }
 
 static bool jd_stop_requested(jd_job_t *job) {
-  jd_lock(&job->lock);
+  jb_mutex_lock(&job->lock);
   const bool stop = job->stop;
-  jd_unlock(&job->lock);
+  jb_mutex_unlock(&job->lock);
   return stop;
 }
 
@@ -319,15 +222,15 @@ static void jd_note_progress(jd_job_t *job) {
     expected = -1;
   if (curl_easy_getinfo(job->handle, CURLINFO_APPCONNECT_TIME_T, &connected) != CURLE_OK)
     connected = 0;
-  jd_lock(&job->lock);
+  jb_mutex_lock(&job->lock);
   if (expected > 0)
     job->expected = (uint64_t)expected;
   if (connected > 0 && !job->connected) {
     job->connected = true;
     if (job->watch_activity && job->last_activity_ms == 0u)
-      job->last_activity_ms = jd_now_ms();
+      job->last_activity_ms = jb_monotonic_ms();
   }
-  jd_unlock(&job->lock);
+  jb_mutex_unlock(&job->lock);
 }
 
 /* Run the handle on a private multi handle until it ends or the caller asks
@@ -375,7 +278,8 @@ static CURLcode jd_drive(jd_job_t *job) {
   return result;
 }
 
-static void jd_worker(jd_job_t *job) {
+static void jd_worker(void *context) {
+  jd_job_t *job = context;
 #ifndef _WIN32
   /* A peer closing the connection must not stop the process. libcurl already
    * sends with MSG_NOSIGNAL where it can; this thread and the resolver threads
@@ -396,15 +300,15 @@ static void jd_worker(jd_job_t *job) {
     after = 0;
   curl_easy_cleanup(job->handle);
   job->handle = NULL;
-  jd_lock(&job->lock);
+  jb_mutex_lock(&job->lock);
   job->code = code;
   job->http = http;
   job->proxy = proxy;
   job->retry_after_ms = (uint64_t)after > UINT64_MAX / 1000u ? UINT64_MAX : (uint64_t)after * 1000u;
   job->done = true;
   const bool abandoned = job->abandoned;
-  jd_notify(&job->changed);
-  jd_unlock(&job->lock);
+  jb_cond_notify_all(&job->changed);
+  jb_mutex_unlock(&job->lock);
   if (abandoned)
     (void)jb_file_writer_abort(&job->writer);
 #ifndef _WIN32
@@ -415,50 +319,28 @@ static void jd_worker(jd_job_t *job) {
   }
 #endif
   jd_job_release(job);
-  jd_lock(&jd_workers_lock);
+  jb_mutex_lock(&jd_workers_lock);
   if (--jd_workers == 0u)
-    jd_notify(&jd_workers_idle);
-  jd_unlock(&jd_workers_lock);
+    jb_cond_notify_all(&jd_workers_idle);
+  jb_mutex_unlock(&jd_workers_lock);
 }
 
-#ifdef _WIN32
-static unsigned __stdcall jd_worker_entry(void *context) {
-  jd_worker(context);
-  return 0;
-}
-#else
-static void *jd_worker_entry(void *context) {
-  jd_worker(context);
-  return NULL;
-}
-#endif
-
-static bool jd_start_worker(jd_job_t *job) {
-  jd_lock(&jd_workers_lock);
+/* HAL_OK, or why jb_thread_start could not start the worker. */
+static hal_status_t jd_start_worker(jd_job_t *job) {
+  jb_mutex_lock(&jd_workers_lock);
   ++jd_workers;
-  jd_unlock(&jd_workers_lock);
-#ifdef _WIN32
-  const uintptr_t thread = _beginthreadex(NULL, 0, jd_worker_entry, job, 0, NULL);
-  const bool started = thread != 0u;
-  if (started)
-    (void)CloseHandle((HANDLE)thread);
-#else
-  bool started = false;
-  pthread_attr_t attributes;
-  if (pthread_attr_init(&attributes) == 0) {
-    pthread_t thread;
-    started = pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED) == 0 &&
-              pthread_create(&thread, &attributes, jd_worker_entry, job) == 0;
-    (void)pthread_attr_destroy(&attributes);
+  jb_mutex_unlock(&jd_workers_lock);
+  jb_thread_t thread;
+  const hal_status_t status = jb_thread_start(&thread, jd_worker, job);
+  if (status == HAL_OK) {
+    jb_thread_detach(&thread);
+    return HAL_OK;
   }
-#endif
-  if (!started) {
-    jd_lock(&jd_workers_lock);
-    if (--jd_workers == 0u)
-      jd_notify(&jd_workers_idle);
-    jd_unlock(&jd_workers_lock);
-  }
-  return started;
+  jb_mutex_lock(&jd_workers_lock);
+  if (--jd_workers == 0u)
+    jb_cond_notify_all(&jd_workers_idle);
+  jb_mutex_unlock(&jd_workers_lock);
+  return status;
 }
 
 static bool jd_transient_http(long status) {
@@ -625,12 +507,12 @@ static hal_status_t jd_watch(jd_job_t *job, const jb_download_options_t *options
   uint64_t reported_bytes = 0, reported_expected = 0;
   *stopped = HAL_OK;
   for (;;) {
-    jd_lock(&job->lock);
+    jb_mutex_lock(&job->lock);
     if (!job->done)
-      jd_wait_for(&job->changed, &job->lock, JD_POLL_MS);
+      jb_cond_wait_for(&job->changed, &job->lock, JD_POLL_MS);
     const bool done = job->done;
     const uint64_t bytes = job->bytes, expected = job->expected;
-    jd_unlock(&job->lock);
+    jb_mutex_unlock(&job->lock);
     result->bytes = bytes;
     if (options->progress != NULL && (bytes != reported_bytes || expected != reported_expected)) {
       reported_bytes = bytes;
@@ -640,12 +522,12 @@ static hal_status_t jd_watch(jd_job_t *job, const jb_download_options_t *options
     if (done)
       return HAL_OK;
     const bool canceled = jd_canceled(options);
-    jd_lock(&job->lock);
+    jb_mutex_lock(&job->lock);
     if (job->done) {
-      jd_unlock(&job->lock);
+      jb_mutex_unlock(&job->lock);
       return HAL_OK;
     }
-    const uint64_t now = jd_now_ms();
+    const uint64_t now = jb_monotonic_ms();
     const uint64_t active = job->last_activity_ms;
     const bool idle = active != 0u && now - active >= limits->idle_timeout_ms;
     if (canceled)
@@ -653,19 +535,19 @@ static hal_status_t jd_watch(jd_job_t *job, const jb_download_options_t *options
     else if (now >= limits->deadline || idle || (!job->connected && now - started >= connect_limit))
       *stopped = HAL_ETIMEOUT;
     else {
-      jd_unlock(&job->lock);
+      jb_mutex_unlock(&job->lock);
       continue;
     }
     *transient = *stopped == HAL_ETIMEOUT && now < limits->deadline;
     const uint64_t until = now + JD_STOP_GRACE_MS;
     job->stop = true;
-    for (uint64_t current = now; !job->done && current < until; current = jd_now_ms())
-      jd_wait_for(&job->changed, &job->lock, (uint32_t)(until - current));
+    for (uint64_t current = now; !job->done && current < until; current = jb_monotonic_ms())
+      jb_cond_wait_for(&job->changed, &job->lock, (uint32_t)(until - current));
     const bool finished = job->done;
     if (!finished)
       job->abandoned = true;
     result->bytes = job->bytes;
-    jd_unlock(&job->lock);
+    jb_mutex_unlock(&job->lock);
     if (finished)
       return HAL_OK;
     /* The worker deletes the temporary file when libcurl returns. */
@@ -681,7 +563,7 @@ static hal_status_t jd_attempt(const char *url, const char *destination,
                                bool *transient, uint64_t *retry_after_ms) {
   *transient = false;
   *retry_after_ms = 0u;
-  const uint64_t started = jd_now_ms();
+  const uint64_t started = jb_monotonic_ms();
   if (started >= limits->deadline)
     return jd_fail(result, HAL_ETIMEOUT, "the time budget ended before another attempt");
   jd_job_t *job = calloc(1u, sizeof(*job));
@@ -707,8 +589,9 @@ static hal_status_t jd_attempt(const char *url, const char *destination,
         job, jd_fail(result, jd_option_status(configured), curl_easy_strerror(configured)));
   }
   result->attempts = attempt;
-  if (!jd_start_worker(job))
-    return jd_discard(job, jd_fail(result, HAL_EAGAIN, "cannot start a transfer thread"));
+  const hal_status_t worker = jd_start_worker(job);
+  if (worker != HAL_OK)
+    return jd_discard(job, jd_fail(result, worker, "cannot start a transfer thread"));
   hal_status_t stopped = HAL_OK;
   bool stop_transient = false;
   status = jd_watch(job, options, attempt, started, limits, result, &stopped, &stop_transient);
@@ -761,14 +644,14 @@ static hal_status_t jd_attempt(const char *url, const char *destination,
 
 /* Wait before another attempt; false when canceled. */
 static bool jd_delay(const jb_download_options_t *options, uint64_t delay_ms) {
-  const uint64_t end = jd_now_ms() + delay_ms;
+  const uint64_t end = jb_monotonic_ms() + delay_ms;
   for (;;) {
     if (jd_canceled(options))
       return false;
-    const uint64_t now = jd_now_ms();
+    const uint64_t now = jb_monotonic_ms();
     if (now >= end)
       return true;
-    jd_sleep_ms(end - now < JD_POLL_MS ? (uint32_t)(end - now) : JD_POLL_MS);
+    jb_sleep_ms(end - now < JD_POLL_MS ? (uint32_t)(end - now) : JD_POLL_MS);
   }
 }
 
@@ -787,7 +670,7 @@ hal_status_t jb_download_file_with_policy(const char *url, const char *destinati
   if (status != HAL_OK)
     return status;
   const jd_limits_t limits = {
-      .deadline = options->timeout_ms != 0u ? jd_now_ms() + options->timeout_ms : UINT64_MAX,
+      .deadline = options->timeout_ms != 0u ? jb_monotonic_ms() + options->timeout_ms : UINT64_MAX,
       .idle_timeout_ms = idle_timeout,
       .environment_proxy =
           policy != NULL && policy->use_proxy_environment && options->proxy == NULL};
@@ -803,7 +686,7 @@ hal_status_t jb_download_file_with_policy(const char *url, const char *destinati
       return status;
     const uint64_t delay =
         retry_after_ms > options->retry_delay_ms ? retry_after_ms : options->retry_delay_ms;
-    const uint64_t now = jd_now_ms();
+    const uint64_t now = jb_monotonic_ms();
     if (limits.deadline == UINT64_MAX ? delay > idle_timeout
                                       : now >= limits.deadline || delay >= limits.deadline - now)
       return status;
@@ -855,14 +738,9 @@ hal_status_t jb_download_global_init(void) {
 
 void jb_download_global_cleanup(void) {
   /* Abandoned attempts end when their blocking system call returns. */
-  jd_lock(&jd_workers_lock);
-  while (jd_workers != 0u) {
-#ifdef _WIN32
-    (void)SleepConditionVariableSRW(&jd_workers_idle, &jd_workers_lock, INFINITE, 0);
-#else
-    (void)pthread_cond_wait(&jd_workers_idle, &jd_workers_lock);
-#endif
-  }
-  jd_unlock(&jd_workers_lock);
+  jb_mutex_lock(&jd_workers_lock);
+  while (jd_workers != 0u)
+    jb_cond_wait(&jd_workers_idle, &jd_workers_lock);
+  jb_mutex_unlock(&jd_workers_lock);
   curl_global_cleanup();
 }

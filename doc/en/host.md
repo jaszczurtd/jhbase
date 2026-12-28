@@ -191,6 +191,29 @@ its job before allowing it to run and disallows breakaway. Other inherited
 handles/descriptors are excluded. Grandchildren are reaped by their OS parent.
 On Linux, do not ignore SIGCHLD, set `SA_NOCLDWAIT`, or reap this child elsewhere.
 
+## Threads
+
+`jb/thread.h` starts threads and gives them locks, conditions and a clock
+through `jb::host`. `jb_thread_start(&thread, entry, context)` runs
+`entry(context)` on a new thread. Finish every started thread with exactly one
+`jb_thread_join`, which waits for its end, or `jb_thread_detach`, which lets it
+end on its own. A detached thread still running at process exit ends with the
+process.
+
+`jb_mutex_t` is a lock for one thread at a time and is not recursive.
+`jb_cond_t` lets threads wait for a state change under such a lock:
+`jb_cond_wait` waits for `jb_cond_notify_all`, and `jb_cond_wait_for` also
+returns after its limit in milliseconds. Both can return without a
+notification, so test the awaited state in a loop and keep an own deadline
+from `jb_monotonic_ms()` where the total time matters. `jb_sleep_ms` suspends
+the calling thread.
+
+The three types hold the native object of the platform and need no
+allocation. A static lock or condition starts from `JB_MUTEX_INIT` or
+`JB_COND_INIT`; other objects use `jb_mutex_init` and `jb_cond_init` with the
+matching destroy call. On Linux a condition from `jb_cond_init` measures its
+limit on the monotonic clock, and one from `JB_COND_INIT` on the wall clock.
+
 ## Streaming atomic output
 
 `jb_file_writer_begin(path, max_bytes, out)` creates a temporary sibling for an

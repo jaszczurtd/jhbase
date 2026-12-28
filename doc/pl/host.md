@@ -195,6 +195,29 @@ uchwyty i deskryptory są wykluczane. Dalszych potomków zbiera ich rodzic
 systemowy. Na Linuksie nie ignoruj SIGCHLD, nie ustawiaj `SA_NOCLDWAIT` ani
 nie zbieraj tego procesu innym mechanizmem.
 
+## Wątki
+
+`jb/thread.h` uruchamia wątki i daje im blokady, zmienne warunkowe oraz zegar
+przez `jb::host`. `jb_thread_start(&thread, entry, context)` wykonuje
+`entry(context)` w nowym wątku. Każdy uruchomiony wątek zakończ dokładnie
+jednym wywołaniem: `jb_thread_join` czeka na jego koniec, a `jb_thread_detach`
+pozwala mu skończyć samodzielnie. Odłączony wątek, który działa w chwili
+zakończenia procesu, kończy się razem z nim.
+
+`jb_mutex_t` to blokada dla jednego wątku naraz, bez rekurencji. `jb_cond_t`
+pozwala wątkom czekać pod taką blokadą na zmianę stanu: `jb_cond_wait` czeka na
+`jb_cond_notify_all`, a `jb_cond_wait_for` wraca także po limicie podanym w
+milisekundach. Oba wywołania mogą wrócić bez powiadomienia, więc sprawdzaj
+oczekiwany stan w pętli, a tam, gdzie liczy się łączny czas, prowadź własny
+termin z `jb_monotonic_ms()`. `jb_sleep_ms` usypia wywołujący wątek.
+
+Wszystkie trzy typy przechowują natywny obiekt platformy i nie wymagają
+alokacji. Statyczną blokadę lub zmienną warunkową inicjalizuje `JB_MUTEX_INIT`
+albo `JB_COND_INIT`; pozostałe obiekty przygotowują `jb_mutex_init`
+i `jb_cond_init`, a zwalniają odpowiadające im funkcje destroy. Na Linuksie
+zmienna z `jb_cond_init` mierzy limit zegarem monotonicznym, a zmienna
+z `JB_COND_INIT` zegarem systemowym.
+
 ## Strumieniowy zapis atomowy
 
 `jb_file_writer_begin(path, max_bytes, out)` tworzy tymczasowego sąsiada pliku
