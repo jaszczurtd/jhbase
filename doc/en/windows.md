@@ -113,8 +113,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\runalltests.ps1 -HalRoot C
 ```
 
 The runner builds and runs CTest with Unicode disabled and enabled on x64 and
-Win32. Every configuration includes `jb::host`, `jb::archive` and
-`jb::download`. The download test finds `openssl.exe` of Git for Windows and
+Win32. Every configuration includes `jb::host`, `jb::archive`, `jb::download`
+and `jb::send`. The download test finds `openssl.exe` of Git for Windows and
 needs no public network. The archive
 test covers symbolic links only with Developer Mode or the symbolic link
 privilege; otherwise it checks the refusal and prints which path ran.

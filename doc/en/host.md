@@ -197,8 +197,9 @@ On Linux, do not ignore SIGCHLD, set `SA_NOCLDWAIT`, or reap this child elsewher
 through `jb::host`. `jb_thread_start(&thread, entry, context)` runs
 `entry(context)` on a new thread. Finish every started thread with exactly one
 `jb_thread_join`, which waits for its end, or `jb_thread_detach`, which lets it
-end on its own. A detached thread still running at process exit ends with the
-process.
+end on its own. `jb_thread_try_join` never waits: it releases a thread that has
+ended and returns `false` for one that still runs. A detached thread still
+running at process exit ends with the process.
 
 `jb_mutex_t` is a lock for one thread at a time and is not recursive.
 `jb_cond_t` lets threads wait for a state change under such a lock:
@@ -231,9 +232,16 @@ same publication and durability helpers as `jb_file_write_atomic`, including
 POSIX permission preservation. Existing rwx bits are sampled and applied at
 `begin`. For a new destination, the sibling requests mode `0600` subject to
 umask. `jb_file_writer_abort` closes and deletes the
-sibling without publishing. Both consume and null a valid owner even on an OS
+sibling without publishing. Commit and abort consume and null a valid owner even on an OS
 error; invalid commit arguments leave ownership intact. An OS cleanup failure
 can leave the sibling on disk. Process death can also leave it behind.
+
+`jb_file_writer_prepare` does the flush and the comparison ahead of the commit
+and leaves the destination intact. Use it when the decision to publish has to
+come after the slow part, for example under a deadline. A failed preparation
+and an append after it block the commit. The commit compares the contents only
+once; an identical destination is published anew when it has disappeared or its
+size or modification time has changed since.
 
 A commit reports `changed` with the same rules as the one-shot API, including
 publication followed by a failed POSIX directory fsync. Both APIs reject final

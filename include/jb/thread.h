@@ -41,7 +41,7 @@ typedef struct jb_cond {
 #endif
 } jb_cond_t;
 
-/** A started thread, until jb_thread_join or jb_thread_detach. */
+/** A started thread, until it is joined or detached. */
 typedef struct jb_thread {
 #ifdef _WIN32
   void *native; /**< Thread HANDLE. */
@@ -129,8 +129,8 @@ void jb_cond_wait(jb_cond_t *condition, jb_mutex_t *mutex);
 void jb_cond_wait_for(jb_cond_t *condition, jb_mutex_t *mutex, uint32_t milliseconds);
 
 /** Run entry(context) on a new thread. Every started thread needs exactly one
- * jb_thread_join or jb_thread_detach. On Linux the thread inherits the signal
- * mask of the caller.
+ * jb_thread_join, successful jb_thread_try_join or jb_thread_detach. On Linux
+ * the thread inherits the signal mask of the caller.
  * @param thread Required storage of the started thread; unchanged on failure.
  * @param entry Required function.
  * @param context Passed unchanged to entry. May be NULL.
@@ -143,6 +143,14 @@ hal_status_t jb_thread_start(jb_thread_t *thread, jb_thread_fn entry, void *cont
  * @param thread Required thread from jb_thread_start, not joined or detached
  * before. */
 void jb_thread_join(jb_thread_t *thread);
+
+/** Release the thread like jb_thread_join, but only when it has already ended.
+ * Never waits.
+ * @param thread Required thread from jb_thread_start, not joined or detached
+ * before.
+ * @return true when the thread is released; false when it still runs and needs
+ * another call or jb_thread_join. */
+bool jb_thread_try_join(jb_thread_t *thread);
 
 /** Let the thread end on its own; the system releases it then. A detached
  * thread still running when the process exits ends with the process.

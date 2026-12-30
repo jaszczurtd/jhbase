@@ -159,6 +159,19 @@ static void test_argument_validation_and_empty_input(void) {
   TEST_ASSERT_EQUAL(HAL_OK, jb_utf8_validate("abc", 3, NULL));
 }
 
+static void test_control_characters_have_exact_bounds(void) {
+  static const struct {
+    uint32_t scalar;
+    bool control;
+  } cases[] = {{0u, true},      {'\t', true},     {0x1Fu, true},     {' ', false},  {'~', false},
+               {0x7Fu, true},   {0x80u, true},    {0x85u, true},     {0x9Fu, true}, {0xA0u, false},
+               {0x100u, false}, {0x2028u, false}, {0x10FFFFu, false}};
+  for (size_t index = 0; index < COUNTOF(cases); ++index)
+    TEST_ASSERT_EQUAL_HEX32(cases[index].control ? cases[index].scalar : 0xFFFFFFFFu,
+                            jb_utf8_is_control(cases[index].scalar) ? cases[index].scalar
+                                                                    : 0xFFFFFFFFu);
+}
+
 static void test_copy_valid_prefix_stops_at_errors_and_scalar_boundaries(void) {
   /* a b EURO SIGN c: the euro sign takes bytes 2 through 4. */
   static const char text[] = "ab\xE2\x82\xAC"
@@ -416,6 +429,7 @@ int main(void) {
   RUN_TEST(test_capacity_is_transactional_and_measurement_is_exact);
   RUN_TEST(test_nul_is_data_and_suffix_is_validated);
   RUN_TEST(test_argument_validation_and_empty_input);
+  RUN_TEST(test_control_characters_have_exact_bounds);
   RUN_TEST(test_copy_valid_prefix_stops_at_errors_and_scalar_boundaries);
 #ifdef JB_TEST_UNICODE
   RUN_TEST(test_nfc_query_and_embedded_nul);

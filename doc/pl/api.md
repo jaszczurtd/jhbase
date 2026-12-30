@@ -89,6 +89,16 @@ a przy `HAL_EPROTO` `offset` bajtu rozpoczynającego pierwszą błędną
 lub niepełną sekwencję. `HAL_EINVAL` oznacza brak `input` przy niezerowej
 długości i pozostawia `error_offset` bez zmian.
 
+### `jb_utf8_is_control`
+
+```c
+bool jb_utf8_is_control(uint32_t scalar);
+```
+
+Mówi, czy wartość skalarna jest znakiem sterującym: od U+0000 do U+001F, U+007F
+albo od U+0080 do U+009F, czyli kategoria Cc w Unicode. Należą do nich także
+tabulatory i końce wierszy, więc tam, gdzie tekst może je zawierać, dopuść je osobno.
+
 ### `jb_utf8_copy_valid_prefix`
 
 ```c

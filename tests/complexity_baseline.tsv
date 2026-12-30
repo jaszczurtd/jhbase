@@ -5,8 +5,6 @@
 # readability-function-cognitive-complexity above its .clang-tidy threshold.
 # Written by tests/check_complexity.cmake: after an intended change, replace
 # this file with complexity_baseline.tsv from the stage output.
-cognitive	src/host/download.c	jd_attempt	33
-cognitive	src/host/download.c	jd_watch	28
 cognitive	src/host/file.cpp	jb_file_lock_acquire	33
 cognitive	src/host/file.cpp	jb_file_read	33
 cognitive	src/host/file.cpp	write_atomic	35
@@ -43,9 +41,6 @@ cyclomatic	src/host/archive.c	ja_make_link	20
 cyclomatic	src/host/archive.c	ja_run	17
 cyclomatic	src/host/archive.c	ja_windows_component	25
 cyclomatic	src/host/download.c	jb_download_file_with_policy	23
-cyclomatic	src/host/download.c	jd_attempt	27
-cyclomatic	src/host/download.c	jd_transfer_status	37
-cyclomatic	src/host/download.c	jd_watch	19
 cyclomatic	src/host/file.cpp	jb_file_lock_acquire	26
 cyclomatic	src/host/filesystem.c	fs_equivalent	19
 cyclomatic	src/host/filesystem.c	fs_error	24

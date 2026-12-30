@@ -83,6 +83,16 @@ to the lead-byte offset of the first invalid or incomplete sequence.
 `HAL_EINVAL` rejects `NULL` input with nonzero length and leaves the offset
 unchanged.
 
+### `jb_utf8_is_control`
+
+```c
+bool jb_utf8_is_control(uint32_t scalar);
+```
+
+Tells whether a scalar is a control character: U+0000 through U+001F, U+007F or
+U+0080 through U+009F, the Unicode category Cc. Tabs and line ends count too, so
+allow them separately where the text may contain them.
+
 ### `jb_utf8_copy_valid_prefix`
 
 ```c

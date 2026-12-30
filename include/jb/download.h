@@ -12,7 +12,9 @@
  * revocation of the whole chain. A response body is streamed into a temporary
  * sibling of the destination and published atomically only after a complete
  * transfer with a final 2xx status. A failed, canceled or retried attempt
- * deletes its temporary file; the destination keeps its previous content.
+ * deletes its temporary file; the destination keeps its previous content. The
+ * one exception is a POSIX system that cannot confirm the storage of a file it
+ * has already published: the call fails with replaced set.
  * Independent calls may run concurrently between jb_download_global_init and
  * jb_download_global_cleanup.
  *
@@ -43,7 +45,8 @@ enum {
   JB_DOWNLOAD_BACKEND_CAPACITY = 64
 };
 
-/** Zero-initialize before setting fields. Every time limit is a hard limit. */
+/** Zero-initialize before setting fields. Every time limit is a hard limit; only
+ * the start of the worker thread, before any transfer, can outlast it. */
 typedef struct {
   uint64_t max_bytes;  /**< Body bytes stored by one attempt; 0 allows only an empty body.
                           A larger announced size fails before the body is read. */
@@ -60,8 +63,8 @@ typedef struct {
                                        more before a complete body is published; NULL disables it. */
   void *context;                    /**< Passed unchanged to progress and canceled; NULL allowed. */
   uint32_t connect_timeout_ms;      /**< Required; limit of one connection, also DNS and TLS. */
-  uint32_t timeout_ms;              /**< Budget of the whole call, including retries. Required by
-                                       jb_download_file. */
+  uint32_t timeout_ms;              /**< Budget of the whole call, including retries and the flush
+                                       of the file. Required by jb_download_file. */
   uint32_t retry_delay_ms;          /**< Wait before another attempt; a longer Retry-After of the
                                        server wins. A wait that would end the budget stops retrying. */
   uint32_t max_attempts;            /**< Required; transfers including the first one. */
@@ -81,12 +84,15 @@ typedef struct {
   uint64_t bytes;    /**< Body bytes stored by the last attempt, also a failed one, including bytes
                         a failed write stored before its error. */
   uint32_t attempts; /**< Transfers started; 0 when the call failed before the first. */
-  uint32_t http_status;   /**< Final HTTP status of the last attempt, or 0 without a response. */
+  uint32_t http_status;   /**< Final HTTP status of the last attempt, or 0 without a response. All
+                             codes are 0 when a system call held that attempt past a limit. */
   uint32_t proxy_status;  /**< Last proxy answer to CONNECT, or 0 without a proxy answer. */
   int32_t transfer_error; /**< libcurl result code of the last attempt; 0 on success and when
                              a check of jhbase failed after a complete transfer. */
   char message[JB_DOWNLOAD_MESSAGE_CAPACITY]; /**< Short UTF-8 reason for a failure from
                                                  libcurl or jhbase; empty on success. */
+  bool replaced; /**< The destination has the new content. False for identical content, and
+                    true next to an error when only its storage is unconfirmed. */
 } jb_download_result_t;
 
 /** Linked libcurl as reported at run time. */
@@ -132,6 +138,12 @@ hal_status_t jb_download_info(jb_download_info_t *out);
  * disk write), is abandoned: the call returns, and the worker deletes its
  * temporary file when the system call returns.
  *
+ * The worker flushes a complete file and compares it with the destination. The
+ * calling thread then checks cancellation and the deadline once more and
+ * replaces the destination; this last step is not interrupted. An identical
+ * destination stays unless its size or modification time has changed since the
+ * comparison. Other writers are not locked out.
+ *
  * On POSIX the worker blocks SIGPIPE and consumes one raised on it; the
  * caller's signal mask and the process disposition are unchanged.
  *
@@ -148,8 +160,8 @@ hal_status_t jb_download_info(jb_download_info_t *out);
  * revocation) or for HTTP 401, 403 and 407 (also from the proxy); HAL_ENOENT for HTTP 404 and 410
  * or an unknown host; HAL_EAGAIN for the transient HTTP statuses above or when
  * the system cannot start the transfer thread now;
- * HAL_EPROTO for another HTTP status, another TLS handshake failure or a
- * protocol failure; HAL_EOVERFLOW for max_bytes or max_redirects;
+ * HAL_EPROTO for another HTTP status, an answer that is not HTTP or another TLS
+ * handshake failure; HAL_EOVERFLOW for max_bytes or max_redirects;
  * HAL_ETIMEOUT; HAL_ECANCELED; HAL_ENOMEM; HAL_EUNSUPPORTED for an option the
  * linked libcurl lacks; a file API status for the destination; HAL_EIO for
  * other transfer failures.

@@ -112,8 +112,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\runalltests.ps1 -HalRoot C
 ```
 
 Runner buduje i uruchamia CTest z Unicode wyłączonym i włączonym na x64
-oraz Win32. Każda konfiguracja zawiera `jb::host`, `jb::archive`
-i `jb::download`. Test pobierania znajduje `openssl.exe` z Git for Windows
+oraz Win32. Każda konfiguracja zawiera `jb::host`, `jb::archive`,
+`jb::download` i `jb::send`. Test pobierania znajduje `openssl.exe` z Git for Windows
 i nie potrzebuje publicznej sieci. Test archiwów
 obejmuje dowiązania symboliczne tylko w trybie dewelopera albo z uprawnieniem
 do dowiązań; bez nich sprawdza odmowę i wypisuje, która ścieżka się wykonała.

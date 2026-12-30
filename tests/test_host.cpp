@@ -1297,6 +1297,95 @@ static void test_streaming_commit_abort_limits_and_unchanged_mtime() {
   assert_no_temporary_siblings();
 }
 
+static jb_file_writer_t *writer_with(const std::string &path, const std::string &text) {
+  jb_file_writer_t *writer = nullptr;
+  TEST_ASSERT_EQUAL(HAL_OK, jb_file_writer_begin(path.c_str(), text.size(), &writer));
+  TEST_ASSERT_EQUAL(HAL_OK, jb_file_writer_write(writer, text.data(), text.size()));
+  return writer;
+}
+
+static void test_streaming_prepare_leaves_only_the_publication() {
+  const auto destination = root / "prepared-output";
+  const auto path = destination.u8string();
+  bool changed = false;
+  TEST_ASSERT_EQUAL(HAL_OK, jb_file_write_atomic(path.c_str(), "old", 3, false, &changed));
+  const auto contents = [&] {
+    jb_file_data_t data{};
+    TEST_ASSERT_EQUAL(HAL_OK, jb_file_read(path.c_str(), 16, &data));
+    const std::string text(reinterpret_cast<const char *>(data.data), data.length);
+    jb_file_release(&data);
+    return text;
+  };
+  TEST_ASSERT_EQUAL(HAL_EINVAL, jb_file_writer_prepare(nullptr));
+#ifndef _WIN32
+  // The writer flushes its file once; a commit of an unprepared one does it too.
+  auto *flushed = writer_with(path, "new");
+  fsync_calls = 0;
+  TEST_ASSERT_EQUAL(HAL_OK, jb_file_writer_prepare(flushed));
+  TEST_ASSERT_EQUAL(HAL_OK, jb_file_writer_prepare(flushed));
+  TEST_ASSERT_EQUAL(1u, fsync_calls);
+  TEST_ASSERT_EQUAL(HAL_OK, jb_file_writer_abort(&flushed));
+  // A failed flush refuses the publication.
+  auto *refused = writer_with(path, "new");
+  fail_fsync = true;
+  TEST_ASSERT_EQUAL(HAL_EIO, jb_file_writer_prepare(refused));
+  fail_fsync = false;
+  TEST_ASSERT_EQUAL(HAL_ESTATE, jb_file_writer_prepare(refused));
+  TEST_ASSERT_EQUAL(HAL_ESTATE, jb_file_writer_commit(&refused, &changed));
+  TEST_ASSERT_NULL(refused);
+#endif
+  auto *writer = writer_with(path, "new");
+  TEST_ASSERT_EQUAL(HAL_OK, jb_file_writer_prepare(writer));
+  TEST_ASSERT_EQUAL_STRING("old", contents().c_str());
+  TEST_ASSERT_EQUAL(HAL_OK, jb_file_writer_commit(&writer, &changed));
+  TEST_ASSERT_TRUE(changed);
+  TEST_ASSERT_EQUAL_STRING("new", contents().c_str());
+  // Bytes after the preparation would be missing from the result.
+  writer = writer_with(path, "");
+  TEST_ASSERT_EQUAL(HAL_OK, jb_file_writer_prepare(writer));
+  TEST_ASSERT_EQUAL(HAL_ESTATE, jb_file_writer_write(writer, "", 0));
+  TEST_ASSERT_EQUAL(HAL_ESTATE, jb_file_writer_commit(&writer, &changed));
+  TEST_ASSERT_EQUAL_STRING("new", contents().c_str());
+  // An identical destination stays, one that has disappeared comes back.
+  const auto stamp = fs::last_write_time(destination) - std::chrono::hours(24);
+  fs::last_write_time(destination, stamp);
+  const auto before = fs::last_write_time(destination);
+  writer = writer_with(path, "new");
+  TEST_ASSERT_EQUAL(HAL_OK, jb_file_writer_prepare(writer));
+  TEST_ASSERT_EQUAL(HAL_OK, jb_file_writer_commit(&writer, &changed));
+  TEST_ASSERT_FALSE(changed);
+  TEST_ASSERT_TRUE(before == fs::last_write_time(destination));
+  writer = writer_with(path, "new");
+  TEST_ASSERT_EQUAL(HAL_OK, jb_file_writer_prepare(writer));
+  fs::remove(destination);
+  TEST_ASSERT_EQUAL(HAL_OK, jb_file_writer_commit(&writer, &changed));
+  TEST_ASSERT_TRUE(changed);
+  TEST_ASSERT_EQUAL_STRING("new", contents().c_str());
+  // Another content after the comparison is replaced, also one of the same size.
+  for (const std::string edited : {"old", "older"}) {
+    writer = writer_with(path, "new");
+    TEST_ASSERT_EQUAL(HAL_OK, jb_file_writer_prepare(writer));
+    TEST_ASSERT_EQUAL(
+        HAL_OK, jb_file_write_atomic(path.c_str(), edited.data(), edited.size(), false, &changed));
+    fs::last_write_time(destination, before + std::chrono::hours(1));
+    changed = false;
+    TEST_ASSERT_EQUAL(HAL_OK, jb_file_writer_commit(&writer, &changed));
+    TEST_ASSERT_TRUE(changed);
+    TEST_ASSERT_EQUAL_STRING("new", contents().c_str());
+  }
+  // The type of the destination is checked again before it is replaced.
+  writer = writer_with(path, "newer");
+  TEST_ASSERT_EQUAL(HAL_OK, jb_file_writer_prepare(writer));
+  fs::remove(destination);
+  fs::create_directory(destination);
+  changed = false;
+  TEST_ASSERT_EQUAL(HAL_ETYPE, jb_file_writer_commit(&writer, &changed));
+  TEST_ASSERT_FALSE(changed);
+  TEST_ASSERT_TRUE(fs::is_directory(destination));
+  fs::remove(destination);
+  assert_no_temporary_siblings();
+}
+
 static void test_streaming_refuses_changed_destination_and_partial_io() {
   const auto destination = root / "changing-output";
   const auto path = destination.u8string();
@@ -2109,6 +2198,7 @@ static int host_main(int argc, char **argv) {
   RUN_TEST(test_process_parallel_calls_empty_environment_and_signals);
   RUN_TEST(test_process_stops_descendants_and_handles_inherited_pipes);
   RUN_TEST(test_streaming_commit_abort_limits_and_unchanged_mtime);
+  RUN_TEST(test_streaming_prepare_leaves_only_the_publication);
   RUN_TEST(test_streaming_refuses_changed_destination_and_partial_io);
   RUN_TEST(test_private_temporary_directories_and_link_cleanup);
   RUN_TEST(test_file_lock_contention_wait_cancellation_and_process_death);

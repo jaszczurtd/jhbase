@@ -1,6 +1,6 @@
 # jb::download: HTTPS transfers over the pinned, unmodified curl checkout,
-# built through its own CMake project as a static libcurl with HTTP
-# only, the threaded resolver and the platform TLS backend: Schannel on Windows,
+# built through its own CMake project as a static libcurl with HTTP only
+# (JHBASE_SEND adds SMTP), the threaded resolver and the platform TLS backend: Schannel on Windows,
 # the system OpenSSL (development package) on Linux. Configure and every build
 # verify the checkout; nothing is downloaded.
 include("${CMAKE_CURRENT_LIST_DIR}/download_verify.cmake")
@@ -69,8 +69,16 @@ function(jb_add_download_dependencies)
   # Schannel it goes through SSPI, which refused a standard Digest challenge
   # that the OpenSSL build answered. Netrc, cookies and the HSTS/alt-svc
   # caches would read or keep state outside the call.
-  foreach(feature IN ITEMS DICT FILE FTP GOPHER IMAP LDAP LDAPS MQTT POP3 RTSP SMTP TELNET TFTP
-      IPFS WEBSOCKETS COOKIES ALTSVC HSTS DOH NETRC AWS BINDLOCAL MIME FORM_API GETOPTIONS
+  # Mail and its MIME parts exist only for jb::send.
+  foreach(feature IN ITEMS SMTP MIME)
+    if(JHBASE_SEND)
+      set(CURL_DISABLE_${feature} OFF)
+    else()
+      set(CURL_DISABLE_${feature} ON)
+    endif()
+  endforeach()
+  foreach(feature IN ITEMS DICT FILE FTP GOPHER IMAP LDAP LDAPS MQTT POP3 RTSP TELNET TFTP
+      IPFS WEBSOCKETS COOKIES ALTSVC HSTS DOH NETRC AWS BINDLOCAL FORM_API GETOPTIONS
       HEADERS_API LIBCURL_OPTION PROGRESS_METER BEARER_AUTH DIGEST_AUTH KERBEROS_AUTH NEGOTIATE_AUTH
       HTTPSIG)
     set(CURL_DISABLE_${feature} ON)
@@ -92,7 +100,11 @@ function(jb_add_download_dependencies)
   get_directory_property(protocols DIRECTORY "${curl_source}" DEFINITION SUPPORT_PROTOCOLS)
   get_directory_property(features DIRECTORY "${curl_source}" DEFINITION SUPPORT_FEATURES)
   string(TOLOWER "${protocols}" protocols)
-  if(NOT protocols STREQUAL "http https")
+  set(expected "http https")
+  if(JHBASE_SEND)
+    string(APPEND expected " smtp smtps")
+  endif()
+  if(NOT protocols STREQUAL expected)
     message(FATAL_ERROR "curl protocols differ from the profile: ${protocols}")
   endif()
   separate_arguments(features UNIX_COMMAND "${features}")
@@ -124,7 +136,7 @@ function(jb_add_download_dependencies)
 endfunction()
 jb_add_download_dependencies()
 
-add_library(jb_download STATIC src/host/download.c)
+add_library(jb_download STATIC src/host/download.c src/host/transfer.c)
 add_library(jb::download ALIAS jb_download)
 set_target_properties(jb_download PROPERTIES EXPORT_NAME download C_EXTENSIONS OFF)
 target_compile_features(jb_download PUBLIC c_std_11)
@@ -135,6 +147,16 @@ if(NOT WIN32)
   target_link_libraries(jb_download PRIVATE Threads::Threads)
 endif()
 jb_warnings(jb_download)
+if(JHBASE_SEND)
+  add_library(jb_send STATIC src/host/send.c)
+  add_library(jb::send ALIAS jb_send)
+  set_target_properties(jb_send PROPERTIES EXPORT_NAME send C_EXTENSIONS OFF)
+  target_link_libraries(jb_send PUBLIC jb::download PRIVATE libcurl_static)
+  jb_warnings(jb_send)
+endif()
 if(NOT PROJECT_IS_TOP_LEVEL)
   set_target_properties(jb_download PROPERTIES EXCLUDE_FROM_ALL TRUE)
+  if(JHBASE_SEND)
+    set_target_properties(jb_send PROPERTIES EXCLUDE_FROM_ALL TRUE)
+  endif()
 endif()

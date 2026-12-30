@@ -29,7 +29,8 @@ another with `JHBASE_HAL_ROOT`. The Unity source hashes are recorded in
 `find_package(jhbase)` gives `jb::base` and `jb::status`. With `JHBASE_HOST=ON`,
 it also exports the C target `jb::filesystem` and `jb::host`; see
 [filesystem operations](filesystem.md). `JHBASE_ARCHIVE=ON` adds `jb::archive`
-and `JHBASE_DOWNLOAD=ON` adds `jb::download`, both described below. The package records
+and `JHBASE_DOWNLOAD=ON` adds `jb::download`, both described below. With `JHBASE_SEND=ON`
+the package also exports [`jb::send`](send.md). The package records
 the library revision in `jhbase_REVISION` and the layout of the public headers
 in `jhbase_ABI_PROFILE`, for example `natural-ptr32-status32-bool8`. The
 revision comes from `JHBASE_REVISION`, otherwise from git HEAD of this
@@ -139,6 +140,9 @@ Kerberos, NTLM and Negotiate authentication; Basic stays for proxy credentials. 
 protocols, lacks asynchronous DNS, TLS or thread safety, or enables one of the
 turned-off features. On Linux it also stops when curl finds no system CA
 bundle or directory, and prints the store it found otherwise.
+
+`JHBASE_SEND=ON` builds [`jb::send`](send.md) over the same libcurl and turns
+on its SMTP, SMTPS and MIME support. `jb::download` still accepts only HTTPS.
 
 A full install exports `jb::download` together with `jb::libcurl`, whose file
 is named `jb_libcurl`, and ships curl's license under

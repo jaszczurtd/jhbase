@@ -131,7 +131,7 @@ configure_tree() {
   cmake -S "$JB_ROOT" -B "$jb_dir" -G Ninja \
     "-DJHBASE_HAL_ROOT=${JB_HAL}" "-DJHBASE_UNITY_ROOT=${JB_UNITY}" -DCMAKE_BUILD_TYPE=Release \
     -DBUILD_TESTING=ON -DJHBASE_LTO=OFF -DJHBASE_SANITIZERS=OFF -DJHBASE_UNICODE=OFF -DJHBASE_HOST=ON \
-    -DJHBASE_ARCHIVE=ON -DJHBASE_DOWNLOAD=ON -DJHBASE_INSTALLER=ON \
+    -DJHBASE_ARCHIVE=ON -DJHBASE_DOWNLOAD=ON -DJHBASE_SEND=ON -DJHBASE_INSTALLER=ON \
     -DJHBASE_FUZZ=OFF -DJHBASE_COMPARE=OFF \
     -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ \
     -DCMAKE_C_FLAGS= -DCMAKE_CXX_FLAGS= "$@"
@@ -149,6 +149,11 @@ host() {
   configure "${JB_GATE}/unicode" -DJHBASE_LTO=ON -DJHBASE_UNICODE=ON
   ctest --test-dir "${JB_GATE}/unicode" --output-on-failure \
     --output-junit "${JB_GATE}/unicode/ctest.xml"
+  # JHBASE_DOWNLOAD without JHBASE_SEND builds another libcurl.
+  configure_tree "${JB_GATE}/download" -DJHBASE_SEND=OFF
+  cmake --build "${JB_GATE}/download" -j "$JB_JOBS" --target test_download
+  ctest --test-dir "${JB_GATE}/download" --output-on-failure -R '^download$' \
+    --output-junit "${JB_GATE}/download/ctest.xml"
 }
 
 sanitizers() {
@@ -216,10 +221,12 @@ memcheck() {
     valgrind --error-exitcode=99 --leak-check=full --show-leak-kinds=all \
       --errors-for-leak-kinds=all "${JB_GATE}/memcheck/${jb_test}" "${JB_GATE}/memcheck"
   done
-  # The openssl s_server children are not traced; the test process is.
-  valgrind --error-exitcode=99 --leak-check=full --show-leak-kinds=all \
-    --errors-for-leak-kinds=all "${JB_GATE}/memcheck/test_download" "${JB_GATE}/memcheck/download-files" \
-    "$(command -v openssl)"
+  # The openssl children are not traced; the test processes are.
+  for jb_test in download send; do
+    valgrind --error-exitcode=99 --leak-check=full --show-leak-kinds=all \
+      --errors-for-leak-kinds=all "${JB_GATE}/memcheck/test_${jb_test}" \
+      "${JB_GATE}/memcheck/${jb_test}-files" "$(command -v openssl)"
+  done
   valgrind --error-exitcode=99 --leak-check=full --show-leak-kinds=all \
     --errors-for-leak-kinds=all "${JB_GATE}/memcheck/test_literals" \
     "${JB_HAL}/tests/fixtures/device_tree/cases.json"
@@ -227,7 +234,7 @@ memcheck() {
 
 fuzz() {
   configure "${JB_GATE}/fuzz" -DBUILD_TESTING=OFF -DJHBASE_FUZZ=ON -DJHBASE_UNICODE=ON -DJHBASE_HOST=OFF \
-    -DJHBASE_ARCHIVE=OFF -DJHBASE_DOWNLOAD=OFF -DJHBASE_INSTALLER=OFF \
+    -DJHBASE_ARCHIVE=OFF -DJHBASE_DOWNLOAD=OFF -DJHBASE_SEND=OFF -DJHBASE_INSTALLER=OFF \
     -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18
   for jb_fuzzer in json numbers writer; do
     mkdir -p "${JB_GATE}/fuzz/${jb_fuzzer}/corpus" "${JB_GATE}/fuzz/${jb_fuzzer}/artifacts"
@@ -285,7 +292,7 @@ freestanding() {
 comparison() {
   local jb_reference="${JHBASE_COMPARISON_ROOT:-${JB_ROOT}/.build/comparison}"
   configure "${JB_GATE}/comparison" -DBUILD_TESTING=OFF -DJHBASE_COMPARE=ON -DJHBASE_HOST=OFF \
-    -DJHBASE_ARCHIVE=OFF -DJHBASE_DOWNLOAD=OFF -DJHBASE_INSTALLER=OFF \
+    -DJHBASE_ARCHIVE=OFF -DJHBASE_DOWNLOAD=OFF -DJHBASE_SEND=OFF -DJHBASE_INSTALLER=OFF \
     -DJHBASE_SANITIZERS=ON -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 \
     "-DJHBASE_COREJSON_ROOT=${jb_reference}/coreJSON" "-DJHBASE_YYJSON_ROOT=${jb_reference}/yyjson"
   ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
@@ -311,7 +318,7 @@ clean() {
   "${jb_cmake}/cmake" -S "$jb_copy" -B "${jb_copy}/.build/host" -G Ninja \
     "-DJHBASE_HAL_ROOT=${JB_HAL}" "-DJHBASE_UNITY_ROOT=${JB_UNITY}" \
     -DCMAKE_BUILD_TYPE=Release -DJHBASE_LTO=ON -DJHBASE_UNICODE=ON -DJHBASE_HOST=ON \
-    -DJHBASE_ARCHIVE=ON -DJHBASE_DOWNLOAD=ON -DJHBASE_INSTALLER=ON \
+    -DJHBASE_ARCHIVE=ON -DJHBASE_DOWNLOAD=ON -DJHBASE_SEND=ON -DJHBASE_INSTALLER=ON \
     -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ \
     -DCMAKE_C_FLAGS= -DCMAKE_CXX_FLAGS=
   "${jb_cmake}/cmake" --build "${jb_copy}/.build/host" -j "$JB_JOBS"

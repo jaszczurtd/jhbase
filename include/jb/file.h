@@ -114,11 +114,23 @@ hal_status_t jb_file_writer_write(jb_file_writer_t *writer, const void *data, si
  */
 hal_status_t jb_file_writer_size(const jb_file_writer_t *writer, uint64_t *bytes);
 
+/** Flush and close the temporary file and compare it with the destination, which
+ * stays intact. Optional: it takes the slow part out of the commit, for a caller
+ * that decides about publication as late as possible or on another thread.
+ * @param writer Required live owner. A repeated call does nothing.
+ * @return HAL_OK or file API errors; HAL_ESTATE after a failed append or
+ * preparation. A failure and any later append poison the writer, preventing commit.
+ */
+hal_status_t jb_file_writer_prepare(jb_file_writer_t *writer);
+
 /** Flush, compare and publish, consuming and nulling a valid owner on every outcome.
  * @param writer Required pointer to a live writer; NULL owner gives HAL_EINVAL.
  * @param changed Required result; unchanged on error except after a successful
  * rename followed by failed POSIX directory fsync, when it becomes true.
- * @return HAL_OK or file API errors; HAL_ESTATE if an append failed.
+ * @return HAL_OK or file API errors; HAL_ESTATE if an append or
+ * jb_file_writer_prepare failed. A prepared writer is only published: a destination
+ * that was identical at that time stays as it is unless it has disappeared or
+ * its size or modification time has changed since.
  * Identical bytes preserve destination mtime. Cleanup removes the temporary
  * sibling; an OS cleanup failure is reported but can leave that sibling.
  * Like write_atomic, publication does not lock external writers. Invalid

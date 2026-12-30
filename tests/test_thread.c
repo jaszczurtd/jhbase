@@ -107,6 +107,27 @@ static void join_waits_for_the_end_of_the_thread(void) {
   TEST_ASSERT_EQUAL_UINT(1, work.finished);
 }
 
+static void try_join_releases_only_an_ended_thread(void) {
+  work_t work = {&static_lock, &static_changed, 0, 0, 0};
+  jb_mutex_lock(&static_lock); /* the thread ends only after it took this lock */
+  jb_thread_t thread;
+  const hal_status_t status = jb_thread_start(&thread, finish_later, &work);
+  bool ended = status == HAL_OK && jb_thread_try_join(&thread);
+  const bool early = ended;
+  jb_mutex_unlock(&static_lock);
+  TEST_ASSERT_EQUAL_INT(HAL_OK, status);
+  for (const uint64_t started = jb_monotonic_ms();
+       !ended && jb_monotonic_ms() - started < LIMIT_MS;) {
+    ended = jb_thread_try_join(&thread);
+    jb_sleep_ms(1);
+  }
+  if (!ended)
+    jb_thread_join(&thread); /* it uses this frame */
+  TEST_ASSERT_FALSE(early);
+  TEST_ASSERT_TRUE(ended);
+  TEST_ASSERT_EQUAL_UINT(1, work.finished);
+}
+
 /* Wait the whole limit although nothing notifies. The limit is longer than a
  * second, so both parts of the deadline count. A wait that returns early needs
  * many calls for it; one that never returns fails the test timeout. */
@@ -250,6 +271,7 @@ int main(void) {
   RUN_TEST(detached_threads_share_a_static_lock);
   RUN_TEST(joined_threads_share_a_created_lock);
   RUN_TEST(join_waits_for_the_end_of_the_thread);
+  RUN_TEST(try_join_releases_only_an_ended_thread);
   RUN_TEST(wait_ends_at_its_limit);
   RUN_TEST(zero_limit_returns_at_once);
   RUN_TEST(notification_ends_a_wait);

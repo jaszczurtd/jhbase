@@ -49,6 +49,8 @@ static int fail_file_write_errno;    /* nonzero: writes fail with this errno */
 static size_t partial_file_write;    /* the first failing write still stores this many bytes */
 static unsigned block_file_write_ms; /* the next write sleeps this long first */
 static bool raise_on_file_write;     /* the next write raises SIGPIPE on its thread */
+static bool hold_file_write;         /* the next write waits until this is cleared */
+static bool file_write_held;
 static int raised_on_write;
 
 static void set_write_faults(int error, size_t partial, unsigned block_ms, bool raise_signal) {
@@ -71,6 +73,13 @@ ssize_t __wrap_write(int descriptor, const void *data, size_t size) {
   const size_t partial = partial_file_write;
   const unsigned block_ms = block_file_write_ms;
   const bool raise_signal = raise_on_file_write;
+  file_write_held = hold_file_write;
+  for (int waits = 0; waits < 5000 && hold_file_write; ++waits) {
+    (void)pthread_mutex_unlock(&write_lock);
+    hf_sleep_ms(1u);
+    (void)pthread_mutex_lock(&write_lock);
+  }
+  file_write_held = false;
   partial_file_write = 0;
   block_file_write_ms = 0;
   raise_on_file_write = false;
@@ -113,28 +122,69 @@ int __wrap_getaddrinfo(const char *node, const char *service, const struct addri
   return EAI_NONAME;
 }
 
-/* fsync of a regular file fails while set: the publish step of the writer. */
 #ifdef JB_TEST_WRAPS_THREAD_START
+static pthread_mutex_t start_lock = PTHREAD_MUTEX_INITIALIZER;
 /* Not HAL_NONE: jb_thread_start fails with this status. */
-static hal_status_t fail_thread_start;
+static hal_status_t fail_thread_start = HAL_NONE;
+/* jb_thread_start of this number, from 1, returns that long after the thread runs. */
+static unsigned late_thread_start, late_thread_start_ms;
+
+static void set_start_faults(hal_status_t failure, unsigned late_number, unsigned late_ms) {
+  (void)pthread_mutex_lock(&start_lock);
+  fail_thread_start = failure;
+  late_thread_start = late_number;
+  late_thread_start_ms = late_ms;
+  (void)pthread_mutex_unlock(&start_lock);
+}
+
 hal_status_t __real_jb_thread_start(jb_thread_t *thread, jb_thread_fn entry, void *context);
 hal_status_t __wrap_jb_thread_start(jb_thread_t *thread, jb_thread_fn entry, void *context);
 hal_status_t __wrap_jb_thread_start(jb_thread_t *thread, jb_thread_fn entry, void *context) {
-  return fail_thread_start != HAL_NONE ? fail_thread_start
-                                       : __real_jb_thread_start(thread, entry, context);
+  (void)pthread_mutex_lock(&start_lock);
+  const hal_status_t failure = fail_thread_start;
+  const bool late = late_thread_start == 1u;
+  const unsigned late_ms = late_thread_start_ms;
+  late_thread_start -= late_thread_start != 0u ? 1u : 0u;
+  (void)pthread_mutex_unlock(&start_lock);
+  if (failure != HAL_NONE)
+    return failure;
+  const hal_status_t status = __real_jb_thread_start(thread, entry, context);
+  if (late)
+    hf_sleep_ms(late_ms);
+  return status;
 }
 #endif
 
+/* While armed, fsync fails, or takes this long first: of a regular file for the
+ * flush of a complete download, of a directory for its publication. */
 int __real_fsync(int descriptor);
+static bool faulty_directory_fsync;
 static int fail_fsync_errno;
+static unsigned delay_fsync_ms;
 int __wrap_fsync(int descriptor);
 int __wrap_fsync(int descriptor) {
   struct stat info;
-  if (fail_fsync_errno != 0 && fstat(descriptor, &info) == 0 && S_ISREG(info.st_mode)) {
-    errno = fail_fsync_errno;
-    return -1;
+  (void)pthread_mutex_lock(&write_lock);
+  const bool directory = faulty_directory_fsync;
+  const int error = fail_fsync_errno;
+  const unsigned delay_ms = delay_fsync_ms;
+  (void)pthread_mutex_unlock(&write_lock);
+  if ((error != 0 || delay_ms != 0u) && fstat(descriptor, &info) == 0 &&
+      (directory ? S_ISDIR(info.st_mode) : S_ISREG(info.st_mode))) {
+    hf_sleep_ms(delay_ms);
+    if (error != 0) {
+      errno = error;
+      return -1;
+    }
   }
   return __real_fsync(descriptor);
+}
+static void set_fsync_faults(bool of_directories, int error, unsigned delay_ms) {
+  (void)pthread_mutex_lock(&write_lock);
+  faulty_directory_fsync = of_directories;
+  fail_fsync_errno = error;
+  delay_fsync_ms = delay_ms;
+  (void)pthread_mutex_unlock(&write_lock);
 }
 
 static volatile sig_atomic_t sigpipe_count;
@@ -306,6 +356,8 @@ typedef struct {
   uint64_t cancel_at_bytes; /* cancel once this many bytes arrived; 0: never */
   uint64_t cancel_at_ms;    /* cancel once this much time passed; 0: never */
   uint64_t started_ms;
+  uint64_t busy_until_ms; /* the progress callback returns only then; 0: at once */
+  const char *replaced;   /* file that the callback then overwrites; NULL: none */
   bool cancel;
 } probe_t;
 
@@ -317,6 +369,10 @@ static void probe_progress(void *context, uint32_t attempt, uint64_t received, u
   probe->expected = expected;
   if (probe->cancel_at_bytes > 0u && received >= probe->cancel_at_bytes)
     probe->cancel = true;
+  while (hf_now_ms() < probe->busy_until_ms)
+    hf_sleep_ms(10u);
+  if (probe->replaced != NULL)
+    write_bytes(probe->replaced, "edited", 6u);
 }
 
 static bool probe_canceled(void *context) {
@@ -491,6 +547,10 @@ static void test_redirects_follow_https_only(void) {
   TEST_ASSERT_EQUAL(HAL_EPERM, jb_download_file(address, file, &options, &result));
   TEST_ASSERT_EQUAL_UINT32(1u, result.attempts);
   TEST_ASSERT_EQUAL_UINT32(before, hf_server_connections(crl_server));
+  /* An allowed redirect does not explain an answer that is not HTTP. */
+  url(address, sizeof(address), hf_tls_port(good), "redirect-nohttp");
+  TEST_ASSERT_EQUAL(HAL_EPROTO, jb_download_file(address, file, &options, &result));
+  TEST_ASSERT_EQUAL_UINT32(1u, result.attempts);
   assert_entries(directory, 0u);
 }
 
@@ -588,6 +648,10 @@ static void test_http_errors_are_not_retried(void) {
   TEST_ASSERT_EQUAL_UINT32(304u, result.http_status);
   TEST_ASSERT_EQUAL_INT32(0, result.transfer_error);
   TEST_ASSERT_EQUAL_UINT32(1u, result.attempts);
+  /* Nor is an answer that is not HTTP; the URL itself was allowed. */
+  url(address, sizeof(address), hf_tls_port(good), "nohttp");
+  TEST_ASSERT_EQUAL(HAL_EPROTO, jb_download_file(address, file, &options, &result));
+  TEST_ASSERT_EQUAL_UINT32(0u, result.http_status);
   assert_entries(directory, 0u);
 }
 
@@ -741,6 +805,58 @@ static void test_idle_policy_allows_slow_progress_and_times_out_stalls(void) {
                     jb_download_file_with_policy(address, file, &options, &policy, &result));
   TEST_ASSERT_TRUE(result.bytes > 0u && result.bytes < LARGE_BYTES);
   assert_content(file, large_body, NO_LENGTH_BYTES);
+  /* The silence of one connection leaves time for another attempt. */
+  const hf_action_t held_then_good[] = {{HF_HOLD, hf_tls_port(good), HOLD_BYTES},
+                                        {HF_FORWARD, hf_tls_port(good), 0u}};
+  plan(held_then_good, COUNTOF(held_then_good), HF_CLOSE);
+  options.max_attempts = 2u;
+  probe.cancel_at_ms = 0u;
+  TEST_ASSERT_EQUAL_MESSAGE(HAL_OK,
+                            jb_download_file_with_policy(address, file, &options, &policy, &result),
+                            result.message);
+  TEST_ASSERT_EQUAL_UINT32(2u, result.attempts);
+  assert_content(file, large_body, LARGE_BYTES);
+  assert_entries(directory, 1u);
+}
+
+/* The callback runs on the calling thread, so it can use up the time of the call. */
+static void test_a_slow_progress_callback_publishes_nothing_after_the_limit(void) {
+  char directory[4096], file[4096], address[512];
+  jb_download_options_t options = defaults();
+  jb_download_result_t result;
+  probe_t probe = {0};
+  destination(directory, sizeof(directory), file, sizeof(file), "slow callback");
+  write_bytes(file, "previous", 8u);
+  url(address, sizeof(address), hf_tls_port(good), "ok");
+  options.progress = probe_progress;
+  options.context = &probe;
+  options.timeout_ms = 2000u;
+  probe.busy_until_ms = hf_now_ms() + 2500u;
+  TEST_ASSERT_EQUAL(HAL_ETIMEOUT, jb_download_file(address, file, &options, &result));
+  TEST_ASSERT_EQUAL_UINT64(sizeof(ok_body) - 1u, result.bytes);
+  TEST_ASSERT_EQUAL_UINT32(1u, result.attempts);
+  assert_content(file, "previous", 8u);
+  assert_entries(directory, 1u);
+}
+
+/* The callback can also outlast the comparison with the destination. */
+static void test_a_destination_edited_after_the_comparison_is_replaced(void) {
+  char directory[4096], file[4096], address[512];
+  jb_download_options_t options = defaults();
+  jb_download_result_t result;
+  probe_t probe = {0};
+  destination(directory, sizeof(directory), file, sizeof(file), "edited destination");
+  write_bytes(file, ok_body, sizeof(ok_body) - 1u);
+  url(address, sizeof(address), hf_tls_port(good), "ok");
+  options.progress = probe_progress;
+  options.context = &probe;
+  probe.busy_until_ms = hf_now_ms() + 1500u;
+  probe.replaced = file;
+  TEST_ASSERT_EQUAL_MESSAGE(HAL_OK, jb_download_file(address, file, &options, &result),
+                            result.message);
+  TEST_ASSERT_EQUAL_UINT32(1u, probe.calls);
+  TEST_ASSERT_TRUE(result.replaced);
+  assert_content(file, ok_body, sizeof(ok_body) - 1u);
   assert_entries(directory, 1u);
 }
 
@@ -845,11 +961,12 @@ static void test_a_refused_transfer_thread_is_reported(void) {
   destination(directory, sizeof(directory), file, sizeof(file), "thread refused");
   url(address, sizeof(address), hf_tls_port(good), "large");
   for (size_t index = 0; index < COUNTOF(refusals); ++index) {
-    fail_thread_start = refusals[index];
+    set_start_faults(refusals[index], 0u, 0u);
     const hal_status_t status = jb_download_file(address, file, &options, &result);
-    fail_thread_start = HAL_NONE;
+    set_start_faults(HAL_NONE, 0u, 0u);
     TEST_ASSERT_EQUAL(refusals[index], status);
     TEST_ASSERT_EQUAL_STRING("cannot start a transfer thread", result.message);
+    TEST_ASSERT_EQUAL_UINT32(0u, result.attempts);
     assert_entries(directory, 0u);
   }
 }
@@ -882,6 +999,36 @@ static void test_write_failure_is_final_and_cleaned_up(void) {
   assert_entries(directory, 0u);
 }
 
+/* Cancels once, while a write is held. That write goes on, and the worker can
+ * end before this returns. */
+static bool cancel_during_a_write(void *context) {
+  (void)context;
+  (void)pthread_mutex_lock(&write_lock);
+  const bool held = file_write_held;
+  if (held)
+    hold_file_write = false;
+  (void)pthread_mutex_unlock(&write_lock);
+  if (held)
+    hf_sleep_ms(300u);
+  return held;
+}
+
+/* The worker stores its last bytes between the request to stop and its end. */
+static void test_bytes_stored_while_stopping_are_counted(void) {
+  char directory[4096], file[4096], address[512];
+  jb_download_options_t options = defaults();
+  jb_download_result_t result;
+  destination(directory, sizeof(directory), file, sizeof(file), "stopped write");
+  url(address, sizeof(address), hf_tls_port(good), "ok");
+  options.canceled = cancel_during_a_write;
+  (void)pthread_mutex_lock(&write_lock);
+  hold_file_write = true;
+  (void)pthread_mutex_unlock(&write_lock);
+  TEST_ASSERT_EQUAL(HAL_ECANCELED, jb_download_file(address, file, &options, &result));
+  TEST_ASSERT_EQUAL_UINT64(sizeof(ok_body) - 1u, result.bytes);
+  assert_entries(directory, 0u);
+}
+
 /* A write held by the system does not hold the call: it returns at the
  * cancellation or the deadline, and the worker deletes its file later. */
 static void test_blocked_attempt_returns_at_its_limits(void) {
@@ -909,6 +1056,22 @@ static void test_blocked_attempt_returns_at_its_limits(void) {
   TEST_ASSERT_TRUE(hf_now_ms() - started < 1500u);
   TEST_ASSERT_EQUAL_UINT32(1u, result.attempts);
   wait_for_entries(directory, 1u, 5000u);
+  assert_content(file, "previous", 8u);
+  /* The refusal of an earlier attempt does not describe the held one. */
+  const hf_action_t busy_then_good[] = {{HF_FORWARD, hf_tls_port(alt), 0u},
+                                        {HF_FORWARD, hf_tls_port(good), 0u}};
+  plan(busy_then_good, COUNTOF(busy_then_good), HF_CLOSE);
+  url(address, sizeof(address), hf_server_port(router), "retry");
+  options.max_attempts = 2u;
+  options.retry_delay_ms = 0u;
+  options.timeout_ms = 1500u;
+  set_write_faults(0, 0u, 4000u, false);
+  TEST_ASSERT_EQUAL(HAL_ETIMEOUT, jb_download_file(address, file, &options, &result));
+  TEST_ASSERT_EQUAL_UINT32(2u, result.attempts);
+  TEST_ASSERT_EQUAL_UINT32(0u, result.http_status);
+  TEST_ASSERT_EQUAL_INT32(0, result.transfer_error);
+  TEST_ASSERT_EQUAL_UINT64(0u, result.bytes);
+  wait_for_entries(directory, 1u, 10000u);
   assert_content(file, "previous", 8u);
 }
 
@@ -949,14 +1112,41 @@ static void test_publish_failure_keeps_the_previous_destination(void) {
   destination(directory, sizeof(directory), file, sizeof(file), "publish failure");
   write_bytes(file, "previous", 8u);
   url(address, sizeof(address), hf_tls_port(good), "ok");
-  fail_fsync_errno = EIO;
+  set_fsync_faults(false, EIO, 0u);
   const hal_status_t status = jb_download_file(address, file, &options, &result);
-  fail_fsync_errno = 0;
+  set_fsync_faults(false, 0, 0u);
   TEST_ASSERT_EQUAL(HAL_EIO, status);
   TEST_ASSERT_EQUAL_STRING("cannot publish the destination file", result.message);
   TEST_ASSERT_EQUAL_UINT64(sizeof(ok_body) - 1u, result.bytes);
+  TEST_ASSERT_FALSE(result.replaced);
   assert_content(file, "previous", 8u);
   assert_entries(directory, 1u);
+}
+
+/* The directory is flushed only after the rename, which is not undone. */
+static void test_an_unconfirmed_publication_is_told_apart(void) {
+  char directory[4096], file[4096], address[512];
+  jb_download_options_t options = defaults();
+  jb_download_result_t result;
+  options.max_attempts = 3u;
+  destination(directory, sizeof(directory), file, sizeof(file), "unconfirmed");
+  write_bytes(file, "previous", 8u);
+  url(address, sizeof(address), hf_tls_port(good), "ok");
+  set_fsync_faults(true, EIO, 0u);
+  const hal_status_t status = jb_download_file(address, file, &options, &result);
+  set_fsync_faults(false, 0, 0u);
+  TEST_ASSERT_EQUAL(HAL_EIO, status);
+  TEST_ASSERT_TRUE(result.replaced);
+  TEST_ASSERT_EQUAL_UINT32(1u, result.attempts);
+  TEST_ASSERT_EQUAL_STRING(
+      "the destination is replaced, but its directory cannot be flushed to the disk",
+      result.message);
+  assert_content(file, ok_body, sizeof(ok_body) - 1u);
+  assert_entries(directory, 1u);
+  /* The next call finds the identical file and leaves it alone. */
+  TEST_ASSERT_EQUAL_MESSAGE(HAL_OK, jb_download_file(address, file, &options, &result),
+                            result.message);
+  TEST_ASSERT_FALSE(result.replaced);
 }
 
 static int slow_lookups_running(void) {
@@ -965,6 +1155,90 @@ static int slow_lookups_running(void) {
   (void)pthread_mutex_unlock(&slow_lock);
   return running;
 }
+
+/* A body that is complete in time, on a disk that then takes long to store it. */
+static void test_a_slow_flush_counts_against_the_limit(void) {
+  char directory[4096], file[4096], address[512];
+  jb_download_options_t options = defaults();
+  jb_download_result_t result;
+  probe_t probe = {0};
+  destination(directory, sizeof(directory), file, sizeof(file), "slow flush");
+  write_bytes(file, "previous", 8u);
+  url(address, sizeof(address), hf_tls_port(good), "ok");
+  options.max_attempts = 3u;
+  options.timeout_ms = 1000u;
+  set_fsync_faults(false, 0, 2500u);
+  uint64_t started = hf_now_ms();
+  hal_status_t status = jb_download_file(address, file, &options, &result);
+  uint64_t elapsed = hf_now_ms() - started;
+  TEST_ASSERT_EQUAL_MESSAGE(HAL_ETIMEOUT, status, result.message);
+  TEST_ASSERT_TRUE(elapsed >= 1000u && elapsed < 2000u);
+  TEST_ASSERT_EQUAL_UINT32(1u, result.attempts);
+  TEST_ASSERT_EQUAL_UINT64(sizeof(ok_body) - 1u, result.bytes);
+  wait_for_entries(directory, 1u, 5000u);
+  assert_content(file, "previous", 8u);
+  /* The flush is a part of the call that can still be canceled. */
+  options = defaults();
+  options.canceled = probe_canceled;
+  options.context = &probe;
+  probe.started_ms = started = hf_now_ms();
+  probe.cancel_at_ms = 1000u;
+  status = jb_download_file(address, file, &options, &result);
+  elapsed = hf_now_ms() - started;
+  TEST_ASSERT_EQUAL_MESSAGE(HAL_ECANCELED, status, result.message);
+  TEST_ASSERT_TRUE(elapsed >= 1000u && elapsed < 2000u);
+  wait_for_entries(directory, 1u, 5000u);
+  assert_content(file, "previous", 8u);
+  /* It is no silence of the server, and the connection is already over. */
+  set_fsync_faults(false, 0, 1200u);
+  options = defaults();
+  options.connect_timeout_ms = 900u;
+  options.timeout_ms = 0u;
+  const jb_download_policy_t policy = {.idle_timeout_ms = 500u};
+  status = jb_download_file_with_policy(address, file, &options, &policy, &result);
+  set_fsync_faults(false, 0, 0u);
+  TEST_ASSERT_EQUAL_MESSAGE(HAL_OK, status, result.message);
+  assert_content(file, ok_body, sizeof(ok_body) - 1u);
+  assert_entries(directory, 1u);
+}
+
+#ifdef JB_TEST_WRAPS_THREAD_START
+/* The caller can learn late that its worker runs; the limit counts on. */
+static void test_a_late_start_publishes_nothing_after_the_limit(void) {
+  char directory[4096], file[4096], address[512];
+  jb_download_options_t options = defaults();
+  jb_download_result_t result;
+  destination(directory, sizeof(directory), file, sizeof(file), "late start");
+  write_bytes(file, "previous", 8u);
+  url(address, sizeof(address), hf_tls_port(good), "ok");
+  options.timeout_ms = 300u;
+  set_start_faults(HAL_NONE, 1u, 800u);
+  TEST_ASSERT_EQUAL(HAL_ETIMEOUT, jb_download_file(address, file, &options, &result));
+  TEST_ASSERT_EQUAL_UINT32(0u, result.attempts);
+  TEST_ASSERT_EQUAL_INT32(0, result.transfer_error);
+  assert_content(file, "previous", 8u);
+  assert_entries(directory, 1u);
+  /* The result stays that of the last attempt that began. */
+  const hf_action_t truncated = {HF_FORWARD, hf_tls_port(alt), 0u};
+  char retried[512];
+  plan(&truncated, 1u, HF_CLOSE);
+  url(retried, sizeof(retried), hf_server_port(router), "flaky");
+  options.timeout_ms = 3000u;
+  options.max_attempts = 2u;
+  set_start_faults(HAL_NONE, 2u, 3100u);
+  TEST_ASSERT_EQUAL(HAL_ETIMEOUT, jb_download_file(retried, file, &options, &result));
+  TEST_ASSERT_EQUAL_UINT32(1u, result.attempts);
+  TEST_ASSERT_EQUAL_UINT32(200u, result.http_status);
+  TEST_ASSERT_EQUAL_INT32(18, result.transfer_error); /* CURLE_PARTIAL_FILE */
+  TEST_ASSERT_EQUAL_UINT64(10u, result.bytes);
+  assert_content(file, "previous", 8u);
+  options.timeout_ms = 20000u;
+  set_start_faults(HAL_NONE, 1u, 800u);
+  TEST_ASSERT_EQUAL_MESSAGE(HAL_OK, jb_download_file(address, file, &options, &result),
+                            result.message);
+  assert_content(file, ok_body, sizeof(ok_body) - 1u);
+}
+#endif
 
 /* A DNS server slower than the limits does not hold the call: libcurl
  * detaches the resolver thread, which ends when the lookup returns. */
@@ -997,6 +1271,12 @@ static void test_slow_name_resolution_is_bounded(void) {
   /* The stopped worker ended within its grace (CURLE_ABORTED_BY_CALLBACK). */
   TEST_ASSERT_EQUAL_INT32(42, result.transfer_error);
   TEST_ASSERT_TRUE(slow_lookups_running() > 0);
+  /* Nor does the cleanup wait for the lookup. */
+  TEST_ASSERT_EQUAL(HAL_OK, jb_download_global_init());
+  started = hf_now_ms();
+  jb_download_global_cleanup();
+  TEST_ASSERT_TRUE(hf_now_ms() - started < 1000u);
+  TEST_ASSERT_TRUE(slow_lookups_running() > 0);
   for (uint32_t waited = 0; slow_lookups_running() > 0 && waited < 10000u; waited += 50u)
     hf_sleep_ms(50u);
   TEST_ASSERT_EQUAL_INT(0, slow_lookups_running());
@@ -1007,11 +1287,7 @@ static void test_slow_name_resolution_is_bounded(void) {
 #endif
 
 static void set_environment(const char *name, const char *value) {
-#ifdef _WIN32
-  TEST_ASSERT_EQUAL_INT(0, _putenv_s(name, value != NULL ? value : ""));
-#else
-  TEST_ASSERT_EQUAL_INT(0, value != NULL ? setenv(name, value, 1) : unsetenv(name));
-#endif
+  TEST_ASSERT_TRUE(hf_set_environment(name, value));
 }
 
 static void test_proxy_is_explicit(void) {
@@ -1182,7 +1458,8 @@ static void test_independent_calls_run_concurrently(void) {
 }
 
 static void prepare_responses(void) {
-  char location[256];
+  char location[256], plain[4096];
+  write_bytes(join(plain, sizeof(plain), www_good, "nohttp"), "no status line\n", 15u);
   write_response(www_good, "ok", "200 OK", "", ok_body, sizeof(ok_body) - 1u,
                  (long)sizeof(ok_body) - 1);
   write_response(www_good, "empty", "200 OK", "", NULL, 0u, 0);
@@ -1201,6 +1478,7 @@ static void prepare_responses(void) {
                  (unsigned)hf_server_port(crl_server));
   write_response(www_good, "redirect-http", "302 Found", location, NULL, 0u, 0);
   write_response(www_good, "loop", "302 Found", "Location: /loop\n", NULL, 0u, 0);
+  write_response(www_good, "redirect-nohttp", "302 Found", "Location: /nohttp\n", NULL, 0u, 0);
   /* Same names, different behavior: the router chooses the backend. */
   write_response(www_good, "retry", "200 OK", "", second_body, sizeof(second_body) - 1u,
                  (long)sizeof(second_body) - 1);
@@ -1364,6 +1642,8 @@ int main(int argc, char **argv) {
   RUN_TEST(test_retry_after_is_honored_within_the_budget);
   RUN_TEST(test_timeouts_bound_the_whole_call);
   RUN_TEST(test_idle_policy_allows_slow_progress_and_times_out_stalls);
+  RUN_TEST(test_a_slow_progress_callback_publishes_nothing_after_the_limit);
+  RUN_TEST(test_a_destination_edited_after_the_comparison_is_replaced);
   RUN_TEST(test_cancellation_removes_the_partial_file);
   RUN_TEST(test_size_limits);
 #ifdef __linux__
@@ -1373,6 +1653,12 @@ int main(int argc, char **argv) {
   RUN_TEST(test_write_failure_is_final_and_cleaned_up);
   RUN_TEST(test_sigpipe_during_a_transfer_is_consumed);
   RUN_TEST(test_publish_failure_keeps_the_previous_destination);
+  RUN_TEST(test_an_unconfirmed_publication_is_told_apart);
+  RUN_TEST(test_a_slow_flush_counts_against_the_limit);
+#ifdef JB_TEST_WRAPS_THREAD_START
+  RUN_TEST(test_a_late_start_publishes_nothing_after_the_limit);
+#endif
+  RUN_TEST(test_bytes_stored_while_stopping_are_counted);
   RUN_TEST(test_blocked_attempt_returns_at_its_limits);
   RUN_TEST(test_slow_name_resolution_is_bounded);
 #endif

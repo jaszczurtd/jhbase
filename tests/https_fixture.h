@@ -37,6 +37,8 @@ void hf_shutdown(void);
 /* Monotonic milliseconds and a plain sleep. */
 uint64_t hf_now_ms(void);
 void hf_sleep_ms(uint32_t milliseconds);
+/* Set a variable of this process; NULL removes it. */
+bool hf_set_environment(const char *name, const char *value);
 /* Run work(context) on a new thread; join it exactly once. */
 hf_thread_handle_t *hf_thread_start(void (*work)(void *context), void *context);
 void hf_thread_join(hf_thread_handle_t *thread);

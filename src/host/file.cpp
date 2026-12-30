@@ -284,6 +284,22 @@ bool regular_destination(const fs::path &path) {
   return true;
 }
 
+/* Tells an edited file from the one compared before without reading it again. */
+struct file_stamp {
+  uintmax_t size = 0;
+  fs::file_time_type time{};
+  bool operator==(const file_stamp &other) const {
+    return size == other.size && time == other.time;
+  }
+};
+
+file_stamp stamp_of(const fs::path &path) {
+  file_stamp stamp;
+  stamp.size = fs::file_size(path);
+  stamp.time = fs::last_write_time(path);
+  return stamp;
+}
+
 /* Whether path is a regular file holding exactly data. file keeps the
  * descriptor or handle of the compared file (POSIX opens it without following
  * a final link), so a later change reaches that file even if the path names
@@ -521,7 +537,8 @@ struct jb_file_writer {
   fs::path destination;
   temporary_file temp;
   uint64_t limit = 0, written = 0;
-  bool failed = false;
+  bool failed = false, prepared = false, unchanged = false;
+  file_stamp compared;
 };
 struct jb_file_lock {
   native_file file;
@@ -556,6 +573,8 @@ extern "C" hal_status_t jb_file_writer_write(jb_file_writer_t *writer, const voi
   const auto status = boundary([&] {
     if (data == nullptr && length != 0)
       throw failure{HAL_EINVAL};
+    if (writer->prepared)
+      throw failure{HAL_ESTATE};
     if (length > writer->limit - writer->written)
       throw failure{HAL_EOVERFLOW};
     write_bytes(writer->temp.file, data, length, &writer->written);
@@ -572,22 +591,42 @@ extern "C" hal_status_t jb_file_writer_size(const jb_file_writer_t *writer, uint
   return HAL_OK;
 }
 
+extern "C" hal_status_t jb_file_writer_prepare(jb_file_writer_t *writer) {
+  if (writer == nullptr)
+    return HAL_EINVAL;
+  if (writer->failed)
+    return HAL_ESTATE;
+  if (writer->prepared)
+    return HAL_OK;
+  const auto status = boundary([&] {
+    flush_and_close(writer->temp);
+    if (regular_destination(writer->destination)) {
+      writer->compared = stamp_of(writer->destination);
+      writer->unchanged = same_paths(writer->destination, writer->temp.path);
+    }
+  });
+  writer->prepared = status == HAL_OK;
+  writer->failed = !writer->prepared;
+  return status;
+}
+
 extern "C" hal_status_t jb_file_writer_commit(jb_file_writer_t **writer, bool *changed) {
   if (writer == nullptr || *writer == nullptr || changed == nullptr)
     return HAL_EINVAL;
   std::unique_ptr<jb_file_writer> owner(*writer);
   *writer = nullptr;
-  const auto status = boundary([&] {
-    if (owner->failed)
-      throw failure{HAL_ESTATE};
-    flush_and_close(owner->temp);
-    if (same_paths(owner->destination, owner->temp.path)) {
-      remove_temporary(owner->temp);
-      *changed = false;
-    } else {
-      publish_temporary(owner->temp, owner->destination, changed);
-    }
-  });
+  auto status = jb_file_writer_prepare(owner.get());
+  if (status == HAL_OK)
+    status = boundary([&] {
+      /* The destination can have changed since an earlier preparation. */
+      if (regular_destination(owner->destination) && owner->unchanged &&
+          stamp_of(owner->destination) == owner->compared) {
+        remove_temporary(owner->temp);
+        *changed = false;
+      } else {
+        publish_temporary(owner->temp, owner->destination, changed);
+      }
+    });
   // Report cleanup failures even when publication was refused before rename.
   const auto cleanup = boundary([&] { remove_temporary(owner->temp); });
   return status != HAL_OK ? status : cleanup;

@@ -7,6 +7,7 @@
  * Input, output and result objects must not overlap.
  */
 #include "jb/status.h"
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -42,6 +43,12 @@ hal_status_t jb_utf8_encode(uint32_t scalar, char *buffer, size_t capacity, size
  * @return HAL_OK, HAL_EINVAL for invalid arguments, or HAL_EPROTO.
  */
 hal_status_t jb_utf8_validate(const char *input, size_t length, size_t *error_offset);
+
+/** Tell whether a scalar is a control character: U+0000 through U+001F, U+007F
+ * or U+0080 through U+009F, the Unicode category Cc. Tabs and line ends count.
+ * @param scalar Unicode scalar value.
+ */
+bool jb_utf8_is_control(uint32_t scalar);
 
 /** Copy the longest leading part of input that is valid UTF-8 and fits, then a
  * terminating NUL. Copying stops before the first invalid or incomplete

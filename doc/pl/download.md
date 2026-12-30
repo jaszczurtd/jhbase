@@ -36,7 +36,9 @@ i zapisuje treść odpowiedzi w `destination`:
   powstają same. Treść trafia do pliku tymczasowego obok celu i zastępuje cel
   atomowo dopiero po pełnym transferze z końcowym statusem 2xx. Błąd,
   anulowanie albo kolejna próba usuwają plik tymczasowy, a cel zachowuje
-  poprzednią zawartość. Identyczne bajty zostawiają istniejący plik bez zmian.
+  poprzednią zawartość. Identyczne bajty zostawiają istniejący plik bez zmian,
+  chyba że między porównaniem a końcem wywołania zmieni się jego rozmiar albo
+  czas modyfikacji.
 - `options.connect_timeout_ms`, `options.timeout_ms` i `options.max_attempts`
   są wymagane. `max_bytes` ogranicza treść jednej próby; 0 dopuszcza tylko pustą
   odpowiedź. `max_redirects` ogranicza przekierowania jednej próby; 0 odrzuca
@@ -44,7 +46,8 @@ i zapisuje treść odpowiedzi w `destination`:
 - `result` jest czyszczony na początku i opisuje ostatnią próbę: zapisane
   bajty, liczbę rozpoczętych prób, końcowy status HTTP, odpowiedź proxy na
   `CONNECT` w `proxy_status`, kod wyniku libcurl w `transfer_error` i krótki
-  komunikat UTF-8 w `message`.
+  komunikat UTF-8 w `message`. Po porzuconej próbie te trzy kody mają wartość 0.
+  `replaced` mówi, czy cel ma nową zawartość.
 
 ```c
 jb_download_options_t options;
@@ -63,6 +66,10 @@ if (status != HAL_OK)
   fprintf(stderr, "download failed (%d, HTTP %u, curl %d): %s\n", (int)status,
           (unsigned)result.http_status, (int)result.transfer_error, result.message);
 ```
+
+Na POSIX moduł po podmianie zrzuca jeszcze katalog celu na dysk. Gdy zawiedzie
+tylko ten krok, wywołanie zwraca błąd z ustawionym `replaced`: nowy plik jest
+już na miejscu, ale awaria systemu może jeszcze przywrócić stary.
 
 Moduł nie sprawdza treści. Przed użyciem pobranego archiwum sprawdź jego
 rozmiar i SHA-256.
@@ -93,8 +100,8 @@ Nieczytelny `ca_file` daje `HAL_EINVAL`. Inne błędy handshake TLS dają
 ## Próby, timeouty i anulowanie
 
 `timeout_ms` to budżet całego wywołania. Obejmuje rozwiązywanie nazw,
-połączenia, transfery i oczekiwanie między próbami, a każda próba dostaje
-pozostały czas. `connect_timeout_ms` ogranicza jedno połączenie razem z DNS
+połączenia, transfery, zrzut pliku na dysk i oczekiwanie między próbami,
+a każda próba dostaje pozostały czas. `connect_timeout_ms` ogranicza jedno połączenie razem z DNS
 i handshake TLS. Rozwiązywanie nazw pracuje w wątku pomocniczym libcurl, więc
 limity obejmują także wolny serwer DNS: gdy próba skończy się w trakcie
 wyszukiwania nazwy, wywołanie wraca od razu, a wątek pomocniczy sam czeka
@@ -112,8 +119,8 @@ dla powyższych statusów HTTP, a dla pozostałych przypadków `HAL_ETIMEOUT`,
 
 Ostateczne błędy HTTP kończą wywołanie od razu: 404 i 410 dają `HAL_ENOENT`;
 401, 403 i 407 dają `HAL_EAUTH`, także gdy proxy odpowie nimi na `CONNECT`;
-każdy inny status spoza 2xx, także 304 bez przekierowania, daje `HAL_EPROTO`.
-Treść większa niż `max_bytes` daje `HAL_EOVERFLOW`, a zapowiedziany rozmiar
+każdy inny status spoza 2xx, także 304 bez przekierowania, i odpowiedź inna niż
+HTTP dają `HAL_EPROTO`. Treść większa niż `max_bytes` daje `HAL_EOVERFLOW`, a zapowiedziany rozmiar
 powyżej limitu kończy próbę przed odczytem treści, także przy `max_bytes`
 równym 0. Za dużo przekierowań również daje `HAL_EOVERFLOW`. Nieudany zapis
 celu zwraca status API plików, a `result.bytes` obejmuje wtedy bajty, które
@@ -122,8 +129,9 @@ nieudany zapis zdążył zapisać przed błędem.
 libcurl wykonuje każdą próbę w wątku roboczym, a wątek wywołujący zachowuje
 oba callbacki i limity. Tam `options.canceled` jest odpytywane przed każdą
 próbą, co najmniej co 50 ms podczas próby i przerwy między próbami oraz raz
-jeszcze po odebraniu całej treści, przed jej publikacją; `true` daje
-`HAL_ECANCELED`. `options.progress` dostaje numer próby, bajty zapisane w tej
+jeszcze tuż przed podmianą celu na kompletny plik; `true` daje
+`HAL_ECANCELED`. W tych samych chwilach sprawdzany jest termin. Samej podmiany
+nic nie przerywa, więc sukces może przyjść chwilę po terminie. `options.progress` dostaje numer próby, bajty zapisane w tej
 próbie i zapowiedziany rozmiar (0, gdy nieznany) za każdym razem, gdy któraś
 z tych wartości się zmieni.
 
@@ -134,12 +142,15 @@ wywołanie usuwa jego plik tymczasowy. Gdy dłużej trzyma go blokujące
 wywołanie systemowe, np. Schannel pobierający listę CRL z serwera, który nie
 odpowiada, albo zawieszony zapis na dysk, wywołanie i tak wraca i porzuca
 próbę: wątek roboczy usuwa plik tymczasowy, gdy wywołanie systemowe wróci,
-a `jb_download_global_cleanup` na niego czeka.
+a `jb_download_global_cleanup` na niego czeka. Limity nie przerywają tylko
+samego startu wątku roboczego: gdy system go wstrzyma, wywołanie wraca
+dopiero po starcie wątku i po limicie niczego nie pobiera.
 
 `jb_download_file_with_policy` przyjmuje ustawienia `jb_download_policy_t`.
 `idle_timeout_ms` ogranicza czas między odebraniem nagłówków odpowiedzi
-lub zapisem danych po zestawieniu połączenia. Przekroczenie limitu
-bezczynności może uruchomić kolejną próbę. Z ustawionym limitem bezczynności
+lub zapisem danych po zestawieniu połączenia. Zrzut kompletnego pliku na dysk
+nie liczy się jako bezczynność. Przekroczenie limitu bezczynności może
+uruchomić kolejną próbę. Z ustawionym limitem bezczynności
 możesz ustawić `options.timeout_ms` na zero, aby długi transfer trwał, dopóki
 robi postępy. W tym trybie przerwa przed ponowieniem dłuższa od limitu
 bezczynności kończy wywołanie ostatnim błędem.

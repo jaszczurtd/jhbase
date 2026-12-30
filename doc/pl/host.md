@@ -201,7 +201,8 @@ nie zbieraj tego procesu innym mechanizmem.
 przez `jb::host`. `jb_thread_start(&thread, entry, context)` wykonuje
 `entry(context)` w nowym wątku. Każdy uruchomiony wątek zakończ dokładnie
 jednym wywołaniem: `jb_thread_join` czeka na jego koniec, a `jb_thread_detach`
-pozwala mu skończyć samodzielnie. Odłączony wątek, który działa w chwili
+pozwala mu skończyć samodzielnie. `jb_thread_try_join` nigdy nie czeka: zwalnia
+wątek, który się skończył, a dla działającego zwraca `false`. Odłączony wątek, który działa w chwili
 zakończenia procesu, kończy się razem z nim.
 
 `jb_mutex_t` to blokada dla jednego wątku naraz, bez rekurencji. `jb_cond_t`
@@ -235,9 +236,16 @@ helperów publikacji i trwałości co `jb_file_write_atomic`, także do zachowan
 uprawnień POSIX. Bity rwx istniejącego celu są odczytywane i stosowane przy
 `begin`. Gdy plik docelowy jeszcze nie istnieje, plik tymczasowy żąda trybu
 `0600` ograniczonego przez umask.
-`jb_file_writer_abort` zamyka i usuwa plik tymczasowy bez publikacji. Obie operacje zwalniają i zerują poprawnego właściciela także przy
-błędzie OS; niepoprawne argumenty commit pozostawiają właściciela. Błąd sprzątania
+`jb_file_writer_abort` zamyka i usuwa plik tymczasowy bez publikacji. Commit
+i abort zwalniają i zerują poprawnego właściciela także przy błędzie OS; niepoprawne argumenty commit pozostawiają właściciela. Błąd sprzątania
 może pozostawić plik tymczasowy na dysku. Może go pozostawić również śmierć procesu.
+
+`jb_file_writer_prepare` wykonuje zrzut na dysk i porównanie przed commitem,
+a celu nie rusza. Użyj go, gdy decyzja o publikacji ma zapaść po tej wolnej
+części, np. przy limicie czasu. Nieudane przygotowanie i dopisanie danych po
+nim blokują commit. Zawartość jest porównywana tylko raz; identyczny cel
+zostaje opublikowany na nowo, gdy zniknął albo zmienił się jego rozmiar lub
+czas modyfikacji.
 
 Commit ustawia `changed` według reguł API jednorazowego, także po publikacji,
 po której zawiedzie fsync katalogu POSIX. Oba API odrzucają końcowe dowiązania,

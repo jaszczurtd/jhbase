@@ -52,6 +52,8 @@ Pliki, procesy, wątki i własne drzewa konfiguracji JSON na hoście włącza
 Rozpakowywanie ZIP i tar.gz dokłada `JHBASE_ARCHIVE=ON` i `jb::archive`; zobacz
 [rozpakowywanie archiwów](doc/pl/archive.md). Pobieranie przez HTTPS dokłada
 `JHBASE_DOWNLOAD=ON` i `jb::download`; zobacz [pobieranie przez HTTPS](doc/pl/download.md).
+Pocztę i HTTPS POST dokłada `JHBASE_SEND=ON` i `jb::send`; zobacz
+[wysyłanie wiadomości](doc/pl/send.md).
 JSON Schema pozostaje poza obecnym zakresem.
 Publiczne ABI nadal może się zmieniać; integracje powinny używać
 pinu sprawdzonego commita.

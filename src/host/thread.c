@@ -1,5 +1,5 @@
 #ifndef _WIN32
-#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE /* pthread_tryjoin_np */
 #endif
 
 #include "jb/thread.h"
@@ -172,6 +172,17 @@ void jb_thread_join(jb_thread_t *thread) {
   (void)CloseHandle((HANDLE)thread->native);
 #else
   (void)pthread_join(thread->native, NULL);
+#endif
+}
+
+bool jb_thread_try_join(jb_thread_t *thread) {
+#ifdef _WIN32
+  if (WaitForSingleObject((HANDLE)thread->native, 0) != WAIT_OBJECT_0)
+    return false;
+  (void)CloseHandle((HANDLE)thread->native);
+  return true;
+#else
+  return pthread_tryjoin_np(thread->native, NULL) == 0;
 #endif
 }
 

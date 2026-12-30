@@ -235,17 +235,44 @@ przyjdzie z ostatnim fragmentem, zachowuje poprzedni plik, a zerowy limit
 rozmiaru odrzuca zapowiedziany bajt, który nigdy nie dociera. Na Linuksie
 dochodzą nieudany, częściowy i zablokowany zapis przez `--wrap=write`
 (zablokowany nie może zatrzymać wywołania dłużej niż do anulowania albo
-terminu), nieudana publikacja przez `--wrap=fsync`, wyszukiwanie nazwy
-wolniejsze niż limity przez `--wrap=getaddrinfo` oraz kontrola, że `SIGPIPE`
-nie dociera do procesu, także zgłoszony w wątku roboczym w trakcie transferu.
+terminu), nieudany i wolny zapis bufora na dysk przez `--wrap=fsync`, wątek
+transferu, który startuje z opóźnieniem, oraz wyszukiwanie nazwy wolniejsze niż
+limity przez `--wrap=getaddrinfo`, które nie może też zatrzymać sprzątania.
+Callback postępu, który przekroczy termin, musi zostawić poprzedni plik. Test
+sprawdza również, że `SIGPIPE` nie dociera do procesu, także zgłoszony w wątku
+roboczym w trakcie transferu.
 Na Windows dochodzą serwer CRL, który nigdy nie odpowiada i nie może zatrzymać
 wywołania dłużej niż do anulowania albo limitu połączenia, oraz unieważniony
 certyfikat serwera, który Schannel musi odrzucić po pobraniu listy CRL.
 
-Etapy host, sanitizery, memcheck i clean budują moduł; memcheck uruchamia test
-pod Valgrindem bez śledzenia procesów openssl. Kontrola zainstalowanego pakietu
-linkuje aplikację C i C++ z `jb::download` i porównuje zainstalowaną licencję
-curl z przypiętym checkoutem.
+Etapy host, sanitizery, memcheck i clean budują moduł; etap host buduje go też
+bez `JHBASE_SEND`, co daje inny libcurl. Memcheck uruchamia test pod Valgrindem
+bez śledzenia procesów openssl. Kontrola zainstalowanego pakietu linkuje
+aplikację C i C++ z `jb::download` i porównuje zainstalowaną licencję curl
+z przypiętym checkoutem.
+
+## Testy wysyłania
+
+Z `JHBASE_SEND=ON` program `test_send` uruchamia w wątku lokalny serwer, który
+mówi po SMTP albo odpowiada na jedno żądanie HTTPS, zapisuje każdy bajt od
+klienta i stosuje reguły w rodzaju „odrzuć tego odbiorcę" lub „zamilknij po
+wiadomości". Żadna wiadomość nie opuszcza komputera. Test sprawdza dokładną
+treść nagłówków, zakodowane teksty, załączniki i kopertę, obie metody
+logowania, logowanie odrzucone, powtórzone w odpowiedzi serwera i nieoferowane,
+odmowę na każdym kroku sesji, nieczytelne teksty serwera, limity czasu,
+anulowanie w chwili, gdy libcurl czeka w blokującym wywołaniu, oraz serwer,
+który nie odpowiada na `QUIT`. Na Linuksie wstrzymuje też przez `--wrap` start
+wątku, połączenie, handshake TLS oraz odczyt powitania i logowania. Błędne
+adresy, próby wstrzyknięcia nagłówka, za długie pola i złe argumenty muszą
+zostać odrzucone przed połączeniem.
+
+Na Linuksie serwer obsługuje też TLS przez systemowy OpenSSL. Test obejmuje
+wtedy STARTTLS, TLS od początku połączenia, serwer bez STARTTLS, złą nazwę
+hosta, niezaufane CA i `jb_https_post`, także przez proxy, które otwiera tunel
+albo go odmawia. Na Windows obejmuje SMTP bez
+szyfrowania i kontrolę argumentów; TLS używa tam tej samej sprawdzanej
+konfiguracji co test pobierania. Budują go i uruchamiają te same etapy bramki
+co test pobierania.
 
 ## Kontrole commitów
 

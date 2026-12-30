@@ -36,7 +36,8 @@ stores the response body at `destination`:
   destination atomically only after a complete transfer with a final 2xx
   status. A failure, a cancellation or another attempt deletes the temporary
   file, and the destination keeps its previous content. Identical bytes leave
-  an existing file untouched.
+  an existing file untouched, unless its size or modification time changes
+  between the comparison and the end of the call.
 - `options.connect_timeout_ms`, `options.timeout_ms` and
   `options.max_attempts` are required. `max_bytes` limits the body of one
   attempt; 0 allows only an empty body. `max_redirects` limits the redirects
@@ -44,7 +45,8 @@ stores the response body at `destination`:
 - `result` is cleared first and describes the last attempt: stored bytes,
   attempts started, the final HTTP status, the proxy's answer to `CONNECT`
   in `proxy_status`, the libcurl result code in `transfer_error` and a short
-  UTF-8 `message`.
+  UTF-8 `message`. An abandoned attempt leaves the three codes at 0.
+  `replaced` tells whether the destination has the new content.
 
 ```c
 jb_download_options_t options;
@@ -63,6 +65,11 @@ if (status != HAL_OK)
   fprintf(stderr, "download failed (%d, HTTP %u, curl %d): %s\n", (int)status,
           (unsigned)result.http_status, (int)result.transfer_error, result.message);
 ```
+
+On POSIX the directory of the destination is flushed after the replacement.
+When only this step fails, the call returns the error with `replaced` set: the
+new file is in place, but a crash of the system can still bring back the old
+one.
 
 The module checks no content. Verify the size and SHA-256 of a downloaded
 archive before using it.
@@ -93,8 +100,8 @@ An unreadable `ca_file` gives `HAL_EINVAL`. Other TLS handshake failures give
 ## Attempts, timeouts and cancellation
 
 `timeout_ms` is the budget of the whole call. It covers name resolution,
-connections, transfers and the waits between attempts, and every attempt gets
-the time that remains. `connect_timeout_ms` limits one connection including
+connections, transfers, the flush of the file to the disk and the waits between
+attempts, and every attempt gets the time that remains. `connect_timeout_ms` limits one connection including
 DNS and the TLS handshake. Name resolution runs on a libcurl helper thread,
 so the limits also bound a slow DNS server: when an attempt ends during a
 lookup, the call returns at once and the helper thread keeps waiting for the
@@ -111,8 +118,8 @@ statuses above, `HAL_ETIMEOUT`, `HAL_EIO` or `HAL_ENOENT` for the others.
 
 Final HTTP failures end the call at once: 404 and 410 give `HAL_ENOENT`; 401,
 403 and 407 give `HAL_EAUTH`, also when the proxy answers them to `CONNECT`;
-any other status outside 2xx, including a 304 without a redirect, gives
-`HAL_EPROTO`. A body larger than `max_bytes` gives `HAL_EOVERFLOW`, and an
+any other status outside 2xx, including a 304 without a redirect, and an answer
+that is not HTTP give `HAL_EPROTO`. A body larger than `max_bytes` gives `HAL_EOVERFLOW`, and an
 announced size over the limit ends the attempt before the body is read, also
 with `max_bytes` 0. Too many redirects give `HAL_EOVERFLOW` as well. A failed
 write of the destination gives the file API status, and `result.bytes` then
@@ -121,8 +128,10 @@ includes the bytes that the failed write stored before its error.
 libcurl runs each attempt on a worker thread, while the calling thread keeps
 both callbacks and the limits. `options.canceled` is polled there before each
 attempt, at least every 50 ms while an attempt or a delay between attempts
-runs, and once more after a complete body arrived, before it is published;
-`true` gives `HAL_ECANCELED`. `options.progress` receives the attempt number,
+runs, and once more right before a complete file replaces the destination;
+`true` gives `HAL_ECANCELED`. The deadline is checked at the same moments. The
+replacement itself is not interrupted, so a success can come slightly after the
+deadline. `options.progress` receives the attempt number,
 the bytes stored by that attempt and the announced size (0 when unknown)
 whenever one of them changed.
 
@@ -132,12 +141,15 @@ ends within 100 ms and the call removes its temporary file. When a blocking
 system call holds the worker longer, for example Schannel fetching a CRL from
 a server that does not answer or a stuck disk write, the call returns anyway
 and abandons the attempt: the worker deletes its temporary file once the
-system call returns, and `jb_download_global_cleanup` waits for it.
+system call returns, and `jb_download_global_cleanup` waits for it. Only the
+start of the worker thread cannot be interrupted: when the system holds it up,
+the call returns once the thread has started and downloads nothing after its
+limit.
 
 `jb_download_file_with_policy` accepts a `jb_download_policy_t`. Set
 `idle_timeout_ms` to limit the time between response headers or body writes
-after a connection succeeds. A timeout due to inactivity can start another
-attempt. With an inactivity limit, you can set `options.timeout_ms` to zero
+after a connection succeeds. The flush of a complete file does not count as
+inactivity. A timeout due to inactivity can start another attempt. With an inactivity limit, you can set `options.timeout_ms` to zero
 to allow a long transfer to continue while it makes progress. In this mode a
 retry delay longer than the inactivity limit ends the call with the last
 failure.

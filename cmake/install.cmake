@@ -100,7 +100,11 @@ if(JHBASE_INSTALL_LIBRARY)
   if(JHBASE_DOWNLOAD)
     # The static archive links the libcurl library built here; on Linux it also
     # links the system OpenSSL, which the package configuration finds again.
-    install(TARGETS jb_download libcurl_static EXPORT jhbaseDownloadTargets
+    set(jb_download_targets jb_download libcurl_static)
+    if(JHBASE_SEND)
+      list(APPEND jb_download_targets jb_send)
+    endif()
+    install(TARGETS ${jb_download_targets} EXPORT jhbaseDownloadTargets
             ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT jhbase_library)
     install(EXPORT jhbaseDownloadTargets NAMESPACE jb:: DESTINATION "${jb_cmake_dir}"
             COMPONENT jhbase_library)

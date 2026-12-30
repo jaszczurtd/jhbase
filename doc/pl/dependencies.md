@@ -31,6 +31,7 @@ zestaw oczekiwanych wyników liczbowych z checkoutu HAL, domyślnie
 eksportuje też target C `jb::filesystem` i `jb::host`; zobacz
 [operacje systemu plików](filesystem.md). `JHBASE_ARCHIVE=ON` dokłada
 `jb::archive`, a `JHBASE_DOWNLOAD=ON` dokłada `jb::download`; oba opisano niżej.
+Z `JHBASE_SEND=ON` pakiet eksportuje też [`jb::send`](send.md).
 Pakiet zapisuje
 rewizję biblioteki w `jhbase_REVISION` i układ publicznych nagłówków
 w `jhbase_ABI_PROFILE`, na przykład `natural-ptr32-status32-bool8`. Rewizja
@@ -141,6 +142,9 @@ asynchronicznego DNS, TLS lub bezpiecznej wielowątkowo inicjalizacji albo
 włącza którąś z wyłączonych funkcji. Na Linuksie przerywa też, gdy curl nie
 znajdzie systemowego pakietu ani katalogu CA, a w przeciwnym razie wypisuje
 znaleziony magazyn.
+
+`JHBASE_SEND=ON` buduje [`jb::send`](send.md) na tym samym libcurl i włącza
+w nim SMTP, SMTPS oraz MIME. `jb::download` nadal przyjmuje tylko HTTPS.
 
 Pełna instalacja eksportuje `jb::download` razem z `jb::libcurl`, którego plik
 nazywa się `jb_libcurl`, i dołącza licencję curl w `share/jhbase/licenses/curl`.

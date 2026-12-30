@@ -50,6 +50,8 @@ and `jb::host`; see [host operations](doc/en/host.md). ZIP and tar.gz
 extraction adds `JHBASE_ARCHIVE=ON` and `jb::archive`; see
 [archive extraction](doc/en/archive.md). HTTPS downloads add
 `JHBASE_DOWNLOAD=ON` and `jb::download`; see [HTTPS downloads](doc/en/download.md).
+Mail and HTTPS POST add `JHBASE_SEND=ON` and `jb::send`; see
+[sending messages](doc/en/send.md).
 JSON Schema remains outside this prototype.
 The public ABI may still change; integrations should use a reviewed commit pin.
 The [dependencies guide](doc/en/dependencies.md) covers preparation, tool pins,

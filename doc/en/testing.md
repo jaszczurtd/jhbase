@@ -230,17 +230,41 @@ starts with `ftp.`, and two concurrent downloads. Cancellation that arrives
 with the last fragment keeps the previous file, and a zero size limit refuses
 an announced byte that never arrives. Linux adds a failed, a partial and a
 blocked write through `--wrap=write` (the blocked one must not hold the call
-past cancellation or the deadline), a failed publish through `--wrap=fsync`, a
-DNS lookup slower than the limits through `--wrap=getaddrinfo`, and checks
-that no `SIGPIPE` reaches the process, also one raised on the worker thread
-during a transfer. Windows adds a CRL server that never answers, which must
-not hold the call past cancellation or the connection limit, and a revoked
-server certificate, which Schannel must refuse after fetching the CRL.
+past cancellation or the deadline), a failed and a slow flush through
+`--wrap=fsync`, a transfer thread that starts late, and a DNS lookup slower than
+the limits through `--wrap=getaddrinfo`, which must not hold the cleanup either.
+A progress callback that outlives the deadline must leave the previous file. The
+test also checks that no `SIGPIPE` reaches the process, also one raised on the
+worker thread during a transfer. Windows adds a CRL server that never answers,
+which must not hold the call past cancellation or the connection limit, and a
+revoked server certificate, which Schannel must refuse after fetching the CRL.
 
-The host, sanitizer, memcheck and clean stages build the module; memcheck runs
+The host, sanitizer, memcheck and clean stages build the module; the host stage
+also builds it without `JHBASE_SEND`, which gives another libcurl. Memcheck runs
 the test under Valgrind without tracing the openssl processes. The
 installed-package check links a C and a C++ consumer with `jb::download` and
 compares the installed curl license with the pinned checkout.
+
+## Send tests
+
+With `JHBASE_SEND=ON`, `test_send` runs a local server thread that speaks SMTP
+or answers one HTTPS request, records every byte from the client and follows
+rules such as "refuse this recipient" or "stay silent after the message". No
+message leaves the machine. The test checks the exact headers, encoded texts,
+attachments and envelope, both login methods, a login that the server refuses,
+repeats in its answer or does not offer, a refusal of every step of the session,
+unreadable server texts, time limits, cancellation while libcurl blocks and a
+server that never answers `QUIT`. On Linux it also holds the start of a thread,
+the connection, the TLS handshake and the reads of the greeting and the login
+through `--wrap`. Malformed addresses, header injection, overlong fields and bad
+arguments must fail before any connection.
+
+On Linux the server also speaks TLS through the system OpenSSL. The test then
+covers STARTTLS, implicit TLS, a server without STARTTLS, a wrong host name, an
+untrusted CA and `jb_https_post`, also through a proxy that opens or refuses the
+tunnel. On Windows it covers plaintext SMTP and the
+argument checks; TLS there uses the same verified setup as the download test.
+The same gate stages as for downloads build and run it.
 
 ## Commit checks
 

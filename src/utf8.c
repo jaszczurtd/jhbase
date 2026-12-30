@@ -98,6 +98,10 @@ hal_status_t jb_utf8_validate(const char *input, size_t length, size_t *error_of
   return HAL_OK;
 }
 
+bool jb_utf8_is_control(uint32_t scalar) {
+  return scalar < 0x20u || (scalar >= 0x7Fu && scalar < 0xA0u);
+}
+
 hal_status_t jb_utf8_copy_valid_prefix(const char *input, size_t length, char *buffer,
                                        size_t capacity, size_t *copied) {
   if ((input == NULL && length != 0) || buffer == NULL || capacity == 0) {

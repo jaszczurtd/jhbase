@@ -192,12 +192,16 @@ function(consumer name prefix library)
     if(JB_DOWNLOAD)
       string(APPEND code "#include <jb/download.h>\n")
     endif()
+    if(JB_SEND)
+      string(APPEND code "#include <jb/send.h>\n")
+    endif()
     if(JB_INSTALLER)
       string(APPEND code "#include <jb/installer.h>\n#include <jb/installer_source.h>\n")
     endif()
   endif()
   if(library AND JB_HOST)
-    string(APPEND code "static bool canceled(void *context) { return context == 0; }\n")
+    string(APPEND code "static bool canceled(void *context) { return context == 0; }\n"
+      "static void work(void *context) { *(int *)context = 1; }\n")
   endif()
   string(APPEND code "int main(void) {\n  static const char text[] = \"ok\";\n"
     "  hal_status_t status = (COUNTOF(text) == 3u) ? HAL_OK : HAL_EINVAL;\n")
@@ -224,6 +228,7 @@ function(consumer name prefix library)
         "  if (jb_file_read(\"\", 0u, &file) != HAL_EINVAL) return 4;\n"
         "  jb_file_release(&file);\n"
         "  jb_file_writer_t *writer = 0;\n  jb_file_lock_t *lock = 0;\n  jb_temp_dir_t *directory = 0;\n"
+        "  if (jb_file_writer_prepare(writer) != HAL_EINVAL || !jb_utf8_is_control(0x1bu)) return 20;\n"
         "  if (jb_file_writer_abort(&writer) != HAL_OK || jb_file_lock_release(&lock) != HAL_OK || jb_temp_dir_remove(&directory) != HAL_OK) return 6;\n"
         "  jb_cancel_fn cancel = canceled;\n"
         "#ifdef _WIN32\n  const char *lock_path = \"C:/jb-cancel-probe\";\n#else\n  const char *lock_path = \"/jb-cancel-probe\";\n#endif\n"
@@ -233,7 +238,11 @@ function(consumer name prefix library)
         "  if (jb_serial_visit(0, 0) != HAL_EINVAL) return 15;\n"
         "  static jb_mutex_t probe_lock = JB_MUTEX_INIT;\n"
         "  jb_mutex_lock(&probe_lock);\n  jb_mutex_unlock(&probe_lock);\n"
-        "  if (jb_thread_start(0, 0, 0) != HAL_EINVAL) return 17;\n")
+        "  if (jb_thread_start(0, 0, 0) != HAL_EINVAL) return 17;\n"
+        "  jb_thread_t worker;\n  int worked = 0;\n"
+        "  if (jb_thread_start(&worker, work, &worked) != HAL_OK) return 21;\n"
+        "  while (!jb_thread_try_join(&worker)) jb_sleep_ms(1u);\n"
+        "  if (worked != 1) return 22;\n")
     endif()
     string(APPEND code "  size_t bad = 0;\n"
       "  if (status == HAL_OK) status = jb_utf8_validate(text, 2u, &bad);\n")
@@ -268,6 +277,11 @@ function(consumer name prefix library)
       string(APPEND code "  jb_download_info_t curl_info;\n  jb_download_result_t fetched;\n"
         "  if (jb_download_info(&curl_info) != HAL_OK || !curl_info.https) return 13;\n"
         "  if (jb_download_file(0, 0, 0, &fetched) != HAL_EINVAL || fetched.attempts != 0u) return 14;\n")
+    endif()
+    if(JB_SEND)
+      string(APPEND code "  jb_send_result_t sent;\n"
+        "  if (jb_mail_send(0, 0, 0, &sent) != HAL_EINVAL || sent.reply != 0u) return 18;\n"
+        "  if (jb_https_post(0, 0, &sent) != HAL_EINVAL) return 19;\n")
     endif()
     if(JB_INSTALLER)
       string(APPEND code "  bool installer_changed = false;\n  jb_install_archive_kind_t kind;\n"
@@ -311,6 +325,9 @@ function(consumer name prefix library)
     endif()
     if(JB_DOWNLOAD)
       list(APPEND target jb::download)
+    endif()
+    if(JB_SEND)
+      list(APPEND target jb::send)
     endif()
     if(JB_INSTALLER)
       list(APPEND target jb::installer)
