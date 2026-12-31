@@ -100,12 +100,12 @@ Nieczytelny `ca_file` daje `HAL_EINVAL`. Inne błędy handshake TLS dają
 ## Próby, timeouty i anulowanie
 
 `timeout_ms` to budżet całego wywołania. Obejmuje rozwiązywanie nazw,
-połączenia, transfery, zrzut pliku na dysk i oczekiwanie między próbami,
-a każda próba dostaje pozostały czas. `connect_timeout_ms` ogranicza jedno połączenie razem z DNS
-i handshake TLS. Rozwiązywanie nazw pracuje w wątku pomocniczym libcurl, więc
-limity obejmują także wolny serwer DNS: gdy próba skończy się w trakcie
-wyszukiwania nazwy, wywołanie wraca od razu, a wątek pomocniczy sam czeka
-na systemowy resolver i potem się kończy.
+połączenia, transfery, pracę na plikach aż do podmiany celu i oczekiwanie między
+próbami, a każda próba dostaje pozostały czas. `connect_timeout_ms` ogranicza
+jedno połączenie razem z DNS i handshake TLS. Rozwiązywanie nazw pracuje w wątku
+pomocniczym libcurl, więc limity obejmują także wolny serwer DNS: gdy próba
+skończy się w trakcie wyszukiwania nazwy, wywołanie wraca od razu, a wątek
+pomocniczy sam czeka na systemowy resolver i potem się kończy.
 
 Kolejna próba następuje tylko po błędzie przejściowym: nieudanym rozwiązaniu
 nazwy lub połączeniu, limicie połączenia, który minął, gdy budżet miał jeszcze
@@ -126,34 +126,41 @@ równym 0. Za dużo przekierowań również daje `HAL_EOVERFLOW`. Nieudany zapis
 celu zwraca status API plików, a `result.bytes` obejmuje wtedy bajty, które
 nieudany zapis zdążył zapisać przed błędem.
 
-libcurl wykonuje każdą próbę w wątku roboczym, a wątek wywołujący zachowuje
-oba callbacki i limity. Tam `options.canceled` jest odpytywane przed każdą
-próbą, co najmniej co 50 ms podczas próby i przerwy między próbami oraz raz
-jeszcze tuż przed podmianą celu na kompletny plik; `true` daje
-`HAL_ECANCELED`. W tych samych chwilach sprawdzany jest termin. Samej podmiany
-nic nie przerywa, więc sukces może przyjść chwilę po terminie. `options.progress` dostaje numer próby, bajty zapisane w tej
-próbie i zapowiedziany rozmiar (0, gdy nieznany) za każdym razem, gdy któraś
-z tych wartości się zmieni.
+Każdą próbę wykonuje wątek roboczy z libcurl. Do niego należy też cała praca na
+plikach: tworzy, zapisuje, zrzuca na dysk i usuwa plik tymczasowy oraz podmienia
+cel. Wątek wywołujący zachowuje oba callbacki i limity. Tam `options.canceled`
+jest odpytywane przed każdą próbą, co najmniej co 50 ms podczas próby i przerwy
+między próbami oraz raz jeszcze tuż przed podmianą celu na kompletny plik; `true`
+daje `HAL_ECANCELED`. W tych samych chwilach sprawdzany jest termin.
+`options.progress` dostaje numer próby, bajty zapisane w tej próbie
+i zapowiedziany rozmiar (0, gdy nieznany) za każdym razem, gdy któraś z tych
+wartości się zmieni.
 
 Wątek wywołujący kończy też próbę po upływie terminu oraz, dopóki TLS nie
 jest zestawione, po upływie limitu połączenia, niezależnie od tego, co robi
-libcurl. Zatrzymany wątek roboczy zwykle kończy się w ciągu 100 ms, a
-wywołanie usuwa jego plik tymczasowy. Gdy dłużej trzyma go blokujące
-wywołanie systemowe, np. Schannel pobierający listę CRL z serwera, który nie
-odpowiada, albo zawieszony zapis na dysk, wywołanie i tak wraca i porzuca
-próbę: wątek roboczy usuwa plik tymczasowy, gdy wywołanie systemowe wróci,
-a `jb_download_global_cleanup` na niego czeka. Limity nie przerywają tylko
-samego startu wątku roboczego: gdy system go wstrzyma, wywołanie wraca
-dopiero po starcie wątku i po limicie niczego nie pobiera.
+libcurl. Zatrzymany wątek roboczy zwykle usuwa swój plik tymczasowy i kończy się
+w ciągu 100 ms. Gdy dłużej trzyma go blokujące wywołanie systemowe, np. Schannel
+pobierający listę CRL z serwera, który nie odpowiada, albo dysk sieciowy, który
+długo tworzy plik, wywołanie i tak wraca i porzuca próbę: wątek roboczy usuwa
+plik tymczasowy, gdy wywołanie systemowe wróci, a `jb_download_global_cleanup`
+na niego czeka.
+
+Dwóch kroków nic nie przerywa. Gdy system wstrzyma start wątku roboczego,
+wywołanie wraca dopiero po starcie wątku i po limicie niczego nie pobiera.
+Ostatni krok kompletnego pobrania podmienia cel, na POSIX zrzuca też jego katalog
+na dysk i usuwa niepotrzebny plik tymczasowy. Zaczyna się przed terminem, ale
+trwa tyle, ile potrzebuje dysk. Na wolnym dysku wywołanie może więc wrócić po
+terminie, także z `HAL_OK`.
 
 `jb_download_file_with_policy` przyjmuje ustawienia `jb_download_policy_t`.
 `idle_timeout_ms` ogranicza czas między odebraniem nagłówków odpowiedzi
-lub zapisem danych po zestawieniu połączenia. Zrzut kompletnego pliku na dysk
-nie liczy się jako bezczynność. Przekroczenie limitu bezczynności może
-uruchomić kolejną próbę. Z ustawionym limitem bezczynności
-możesz ustawić `options.timeout_ms` na zero, aby długi transfer trwał, dopóki
-robi postępy. W tym trybie przerwa przed ponowieniem dłuższa od limitu
-bezczynności kończy wywołanie ostatnim błędem.
+lub zapisem danych po zestawieniu połączenia. Tworzenie pliku przed połączeniem
+i zrzut kompletnego pliku na dysk nie liczą się jako bezczynność. Przekroczenie
+limitu bezczynności może uruchomić kolejną próbę. Z ustawionym limitem
+bezczynności możesz ustawić `options.timeout_ms` na zero, aby długi transfer
+trwał, dopóki robi postępy. W tym trybie przerwa przed ponowieniem dłuższa od
+limitu bezczynności kończy wywołanie ostatnim błędem, a czekanie na dysk, który
+nie odpowiada, kończy tylko `options.canceled`.
 
 ## Proxy
 

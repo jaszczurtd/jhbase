@@ -204,16 +204,7 @@ static hal_status_t open_regular(const char *path, FILE **out) {
   if (info.kind != JB_FS_REGULAR)
     return HAL_ETYPE;
 #ifdef _WIN32
-  wchar_t *wide = NULL;
-  hal_status_t status = jb_fs_native_path(path, &wide);
-  if (status == HAL_OK) {
-    const errno_t opened = _wfopen_s(out, wide, L"rb");
-    if (opened != 0)
-      status = opened == ENOENT ? HAL_ENOENT : opened == EACCES ? HAL_EPERM : HAL_EIO;
-    const jb_allocator_t *heap = jb_heap_allocator();
-    heap->release(heap->context, wide);
-  }
-  return status;
+  return jb_fs_open(path, false, out);
 #else
   const int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
   if (fd < 0)
@@ -287,6 +278,11 @@ static hal_status_t download_verified(const char *url, const char *cached, const
     status = joined(&file, jb_temp_dir_path(scratch), "archive");
   if (status == HAL_OK)
     status = jb_download_file_with_policy(url, jb_string_data(&file), options, policy, result);
+  /* So far only the private copy has the new content, and it goes away. */
+  if (status != HAL_OK && result->replaced)
+    (void)snprintf(result->message, sizeof result->message,
+                   "cannot flush the downloaded archive to the disk");
+  result->replaced = false;
   if (status == HAL_OK) {
     bool matches;
     status = check_digest(jb_string_data(&file), expected, options, &matches);
@@ -297,8 +293,10 @@ static hal_status_t download_verified(const char *url, const char *cached, const
   }
   if (status == HAL_OK && options->canceled && options->canceled(options->context))
     status = HAL_ECANCELED;
-  if (status == HAL_OK)
+  if (status == HAL_OK) {
     status = jb_fs_rename(jb_string_data(&file), cached);
+    result->replaced = status == HAL_OK;
+  }
   const hal_status_t removed = jb_install_close_stage(workspace, &scratch);
   jb_string_destroy(&file);
   return status == HAL_OK ? removed : status;

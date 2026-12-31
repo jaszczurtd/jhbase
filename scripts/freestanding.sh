@@ -47,6 +47,8 @@ jb_profile_compile() {
   JB_PROFILE_OWNED=() JB_PROFILE_OBJECTS=()
   for jb_source in "${JB_ROOT}"/src/*.c; do
     [[ "$(basename "$jb_source")" != unicode.c || "${3:-}" == unicode ]] || continue
+    # These profiles have no network stack.
+    [[ "$(basename "$jb_source")" != socket.c ]] || continue
     jb_object="${jb_directory}/$(basename "${jb_source%.c}").o"
     "${JB_PROFILE_TOOL}-gcc" "${JB_PROFILE_COMMON[@]}" "${JB_PROFILE_FLAGS[@]}" \
       "${JB_PROFILE_WARNINGS[@]}" -c "$jb_source" -o "$jb_object"

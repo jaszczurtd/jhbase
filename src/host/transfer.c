@@ -189,19 +189,58 @@ static bool jt_wait_for_go(jb_transfer_t *job) {
   return go;
 }
 
-static CURLcode jt_run(jb_transfer_t *job, CURLM *multi) {
-  if (!jt_wait_for_go(job))
+/* The transfer, unless the call has ended before it. */
+static CURLcode jt_transfer(jb_transfer_t *job, CURLM *multi) {
+  jb_mutex_lock(&job->lock);
+  const uint64_t now = jb_monotonic_ms();
+  const bool stopped = job->stop, late = now >= job->deadline;
+  job->started_ms = now;
+  job->began = job->running = !stopped && !late;
+  jb_mutex_unlock(&job->lock);
+  if (stopped)
     return CURLE_ABORTED_BY_CALLBACK;
-  if (job->deadline != UINT64_MAX) {
-    const uint64_t now = jb_monotonic_ms();
-    if (now >= job->deadline)
-      return CURLE_OPERATION_TIMEDOUT;
-    const CURLcode code = jb_transfer_set_long(
-        job->handle, CURLOPT_TIMEOUT_MS, jb_transfer_long_value(job->deadline - now), CURLE_OK);
-    if (code != CURLE_OK)
-      return code;
+  if (late)
+    return CURLE_OPERATION_TIMEDOUT;
+  CURLcode code = CURLE_OK;
+  if (job->deadline != UINT64_MAX)
+    code = jb_transfer_set_long(job->handle, CURLOPT_TIMEOUT_MS,
+                                jb_transfer_long_value(job->deadline - now), CURLE_OK);
+  if (code == CURLE_OK)
+    code = jt_drive(job, multi);
+  jb_mutex_lock(&job->lock);
+  job->running = false;
+  jb_mutex_unlock(&job->lock);
+  return code;
+}
+
+/* The result is complete. The caller looks at its limits once more. */
+static bool jt_wait_for_publish(jb_transfer_t *job) {
+  jb_mutex_lock(&job->lock);
+  job->complete = true;
+  jb_cond_notify_all(&job->changed);
+  while (!job->publish && !job->stop)
+    jb_cond_wait(&job->changed, &job->lock);
+  const bool publish = job->publish;
+  jb_mutex_unlock(&job->lock);
+  return publish;
+}
+
+static void jt_run(jb_transfer_t *job, CURLM *multi) {
+  const jb_transfer_ops_t *ops = job->ops;
+  bool complete = false;
+  job->code = CURLE_ABORTED_BY_CALLBACK;
+  if (!jt_wait_for_go(job))
+    return;
+  if (ops->begin == NULL || ops->begin(job)) {
+    job->code = jt_transfer(job, multi);
+    if (curl_easy_getinfo(job->handle, CURLINFO_RESPONSE_CODE, &job->reply) != CURLE_OK)
+      job->reply = 0;
+    if (curl_easy_getinfo(job->handle, CURLINFO_HTTP_CONNECTCODE, &job->proxy) != CURLE_OK)
+      job->proxy = 0;
+    complete = ops->ended != NULL && ops->ended(job);
   }
-  return jt_drive(job, multi);
+  if (ops->settle != NULL)
+    ops->settle(job, complete && jt_wait_for_publish(job));
 }
 
 static void jt_worker(void *context) {
@@ -217,22 +256,13 @@ static void jt_worker(void *context) {
   (void)pthread_sigmask(SIG_BLOCK, &pipe_set, NULL);
 #endif
   CURLM *multi = curl_multi_init();
-  job->code = jt_run(job, multi);
-  if (curl_easy_getinfo(job->handle, CURLINFO_RESPONSE_CODE, &job->reply) != CURLE_OK)
-    job->reply = 0;
-  if (curl_easy_getinfo(job->handle, CURLINFO_HTTP_CONNECTCODE, &job->proxy) != CURLE_OK)
-    job->proxy = 0;
-  if (job->ops->ended != NULL)
-    job->ops->ended(job);
+  jt_run(job, multi);
   curl_easy_cleanup(job->handle);
   job->handle = NULL;
   jb_mutex_lock(&job->lock);
   job->done = true;
-  const bool gave_up = job->gave_up;
   jb_cond_notify_all(&job->changed);
   jb_mutex_unlock(&job->lock);
-  if (gave_up && job->ops->abandoned != NULL)
-    job->ops->abandoned(job);
   /* Closing the connection can wait for the server, as SMTP does after QUIT;
    * the caller already has its result. */
   (void)curl_multi_cleanup(multi);
@@ -285,82 +315,102 @@ const char *jb_transfer_problem(hal_status_t status) {
                                 : "cannot start a transfer thread";
 }
 
-/* Called with the lock held. HAL_OK while the transfer may go on. */
-static hal_status_t jt_limit(const jb_transfer_t *job, const jb_transfer_watch_t *watch,
-                             bool canceled, uint64_t now) {
+/* Called with the lock held: a limit that counts only while the transfer runs. */
+static bool jt_transfer_late(const jb_transfer_t *job, const jb_transfer_watch_t *watch,
+                             uint64_t now) {
   const uint64_t active = job->last_activity_ms;
   const uint64_t connect_limit = (uint64_t)watch->connect_timeout_ms + JT_CONNECT_LEAD_MS;
+  return job->running && ((!job->connected && now - job->started_ms >= connect_limit) ||
+                          (active != 0u && now - active >= watch->idle_timeout_ms));
+}
+
+/* Called with the lock held. HAL_OK while the worker may go on. */
+static hal_status_t jt_limit(const jb_transfer_t *job, const jb_transfer_watch_t *watch,
+                             bool canceled, uint64_t now) {
   if (canceled)
     return HAL_ECANCELED;
-  if (now >= watch->deadline || (!job->connected && now - job->started_ms >= connect_limit) ||
-      (active != 0u && now - active >= watch->idle_timeout_ms))
-    return HAL_ETIMEOUT;
-  return HAL_OK;
+  return now >= watch->deadline || jt_transfer_late(job, watch, now) ? HAL_ETIMEOUT : HAL_OK;
 }
 
 /* Called with the lock held: ask the worker to stop and grant it the grace. */
-static bool jt_stop_worker(jb_transfer_t *job, uint64_t now) {
+static void jt_stop_worker(jb_transfer_t *job, uint64_t now) {
   const uint64_t until = now + JT_STOP_GRACE_MS;
   job->stop = true;
   jb_cond_notify_all(&job->changed);
   for (uint64_t current = now; !job->done && current < until; current = jb_monotonic_ms())
     jb_cond_wait_for(&job->changed, &job->lock, (uint32_t)(until - current));
-  job->gave_up = !job->done;
-  return job->done;
 }
 
-/* Let the worker begin the transfer, or stop it when the call has ended while
- * its thread started. */
-static hal_status_t jt_go(jb_transfer_t *job, const jb_transfer_watch_t *watch) {
-  const hal_status_t ready = jb_transfer_ready(watch);
+/* Called with the lock held. Nobody could tell what became of a publication
+ * left halfway, so its end is waited for. */
+static void jt_publish(jb_transfer_t *job) {
+  job->publish = true;
+  jb_cond_notify_all(&job->changed);
+  while (!job->done)
+    jb_cond_wait(&job->changed, &job->lock);
+}
+
+/* Let the worker go on, or stop it when the call has ended while its thread
+ * started. True when it is done. */
+static bool jt_go(jb_transfer_t *job, hal_status_t ready) {
   jb_mutex_lock(&job->lock);
-  const uint64_t now = jb_monotonic_ms();
   if (ready == HAL_OK) {
-    job->started_ms = now;
     job->go = true;
     jb_cond_notify_all(&job->changed);
   } else {
-    (void)jt_stop_worker(job, now);
+    jt_stop_worker(job, jb_monotonic_ms());
   }
+  const bool done = job->done;
   jb_mutex_unlock(&job->lock);
-  return ready;
+  return done;
+}
+
+static void jt_report(const jb_transfer_watch_t *watch, const jb_transfer_stop_t *stop) {
+  if (stop->began && watch->report != NULL)
+    watch->report(watch->report_context);
+}
+
+/* Enforce the limits. A result that was complete before this look at them may be
+ * published. True when the worker is done. */
+static bool jt_check(jb_transfer_t *job, const jb_transfer_watch_t *watch, bool complete,
+                     jb_transfer_stop_t *stop) {
+  const bool canceled = watch->canceled != NULL && watch->canceled(watch->context);
+  jb_mutex_lock(&job->lock);
+  const uint64_t now = jb_monotonic_ms();
+  /* A cancellation is answered once, also when the worker ended meanwhile. */
+  if (!job->done || canceled)
+    stop->status = jt_limit(job, watch, canceled, now);
+  if (stop->status != HAL_OK) {
+    stop->within_deadline = now < watch->deadline;
+    jt_stop_worker(job, now);
+  } else if (complete) {
+    jt_publish(job);
+  }
+  const bool done = job->done;
+  stop->began = job->began;
+  jb_mutex_unlock(&job->lock);
+  return done;
 }
 
 bool jb_transfer_watch(jb_transfer_t *job, const jb_transfer_watch_t *watch,
                        jb_transfer_stop_t *stop) {
-  const hal_status_t ready = jt_go(job, watch);
-  *stop = (jb_transfer_stop_t){.status = ready, .began = ready == HAL_OK};
-  if (!stop->began)
-    return !job->gave_up;
-  for (;;) {
+  *stop = (jb_transfer_stop_t){.status = jb_transfer_ready(watch)};
+  bool done = jt_go(job, stop->status);
+  while (!done && stop->status == HAL_OK) {
     jb_mutex_lock(&job->lock);
-    if (!job->done)
+    if (!job->done && !job->complete)
       jb_cond_wait_for(&job->changed, &job->lock, JB_TRANSFER_POLL_MS);
-    const bool done = job->done;
+    const bool complete = job->complete;
+    done = job->done;
+    stop->began = job->began;
     jb_mutex_unlock(&job->lock);
-    if (watch->report != NULL)
-      watch->report(watch->report_context);
-    if (done)
-      return true;
-    const bool canceled = watch->canceled != NULL && watch->canceled(watch->context);
-    jb_mutex_lock(&job->lock);
-    const uint64_t now = jb_monotonic_ms();
-    bool ended = job->done;
-    /* A cancellation is answered once, also when the worker ended meanwhile. */
-    if (!ended || canceled)
-      stop->status = jt_limit(job, watch, canceled, now);
-    if (stop->status != HAL_OK) {
-      stop->within_deadline = now < watch->deadline;
-      ended = jt_stop_worker(job, now);
-    }
-    jb_mutex_unlock(&job->lock);
-    if (ended || stop->status != HAL_OK) {
-      /* What the worker still did since the last report. */
-      if (watch->report != NULL)
-        watch->report(watch->report_context);
-      return ended;
-    }
+    jt_report(watch, stop);
+    if (!done)
+      done = jt_check(job, watch, complete, stop);
   }
+  /* What the worker still did since the last report. */
+  jt_report(watch, stop);
+  return done;
 }
 
 long jb_transfer_long_value(uint64_t value) {

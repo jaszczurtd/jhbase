@@ -14,18 +14,21 @@ typedef struct {
   bool environment_proxy;
 } jd_limits_t;
 
-/* One attempt. The calling thread keeps the callbacks and the limits. */
+/* One attempt. The calling thread keeps the callbacks and the limits, the worker
+ * does all work on files: a system that holds it does not hold the call. */
 typedef struct {
   jb_transfer_t base;
   bool overflow;
   uint64_t bytes, expected, retry_after_ms;
-  hal_status_t write_status, prepare_status;
-  /* The worker owns the writer until done; it then returns to the caller
-   * unless the job was abandoned. */
+  hal_status_t write_status;
+  hal_status_t file_status; /* of creating or publishing the file */
+  const char *file_problem; /* what file_status is about */
+  bool replaced;
   jb_file_writer_t *writer;
   uint64_t max_bytes;
   bool watch_activity;
-  bool left_https; /* a redirect led to another scheme */
+  bool left_https;   /* the last redirect named another scheme */
+  char *destination; /* a copy behind this structure, which outlives the call */
 } jd_job_t;
 
 static hal_status_t jd_fail(jb_download_result_t *result, hal_status_t status, const char *text) {
@@ -56,6 +59,23 @@ static size_t jd_write(char *data, size_t size, size_t count, void *context) {
   return status == HAL_OK ? length : CURL_WRITEFUNC_ERROR;
 }
 
+/* libcurl refuses another scheme and an answer that is not HTTP with the same
+ * code, so note where a redirect leads. A target with a colon before any slash
+ * starts with its scheme; any other target keeps the current one. */
+static void jd_note_redirect(jd_job_t *job, const char *line, size_t length) {
+  static const char name[] = "Location:";
+  size_t start = sizeof(name) - 1u;
+  if (length < start || !curl_strnequal(line, name, start))
+    return;
+  while (start < length && (line[start] == ' ' || line[start] == '\t'))
+    ++start;
+  size_t end = start;
+  while (end < length && strchr(":/?#\r\n", line[end]) == NULL)
+    ++end;
+  job->left_https = end < length && line[end] == ':' &&
+                    !(end - start == 5u && curl_strnequal(line + start, "https", 5u));
+}
+
 /* The last line of a header block: libcurl has settled the body size of the
  * response by now. A 2xx body announced over max_bytes ends the attempt before
  * any of it is read; redirect and error bodies are never stored. */
@@ -68,6 +88,7 @@ static size_t jd_header(char *data, size_t size, size_t count, void *context) {
     job->base.last_activity_ms = jb_monotonic_ms();
     jb_mutex_unlock(&job->base.lock);
   }
+  jd_note_redirect(job, data, length);
   if (length == 0u || length > 2u || (data[0] != '\r' && data[0] != '\n'))
     return length;
   long code = 0;
@@ -138,42 +159,51 @@ static void jd_note_progress(jd_job_t *job) {
   jb_mutex_unlock(&job->base.lock);
 }
 
-static void jd_step(jb_transfer_t *base) { jd_note_progress((jd_job_t *)base); }
-
-/* libcurl refuses another scheme and an answer that is not HTTP with the same
- * code. The effective URL tells which: that of the refused redirect or that of
- * the server which answered. */
-static bool jd_left_https(const jb_transfer_t *base) {
-  const char *url = NULL;
-  return base->code == CURLE_UNSUPPORTED_PROTOCOL &&
-         curl_easy_getinfo(base->handle, CURLINFO_EFFECTIVE_URL, &url) == CURLE_OK && url != NULL &&
-         curl_strnequal(url, "https:", 6u) == 0;
+static bool jd_file_step(jd_job_t *job, hal_status_t status, const char *problem) {
+  job->file_status = status;
+  job->file_problem = problem;
+  return status == HAL_OK;
 }
 
-static void jd_ended(jb_transfer_t *base) {
+static bool jd_begin(jb_transfer_t *base) {
   jd_job_t *job = (jd_job_t *)base;
-  job->left_https = jd_left_https(base);
+  return jd_file_step(job, jb_file_writer_begin(job->destination, job->max_bytes, &job->writer),
+                      "cannot create the destination file");
+}
+
+static void jd_step(jb_transfer_t *base) { jd_note_progress((jd_job_t *)base); }
+
+static bool jd_ended(jb_transfer_t *base) {
+  jd_job_t *job = (jd_job_t *)base;
   curl_off_t after = 0;
   if (curl_easy_getinfo(base->handle, CURLINFO_RETRY_AFTER, &after) != CURLE_OK || after < 0)
     after = 0;
-  if (base->code == CURLE_OK && base->reply / 100 == 2) {
-    /* A disk that takes long to store the file is no silence of the server. */
-    jb_mutex_lock(&base->lock);
-    base->last_activity_ms = 0u;
-    jb_mutex_unlock(&base->lock);
-    job->prepare_status = jb_file_writer_prepare(job->writer);
-  }
   job->retry_after_ms = (uint64_t)after > UINT64_MAX / 1000u ? UINT64_MAX : (uint64_t)after * 1000u;
+  return base->code == CURLE_OK && base->reply / 100 == 2 &&
+         jd_file_step(job, jb_file_writer_prepare(job->writer),
+                      "cannot publish the destination file");
 }
 
-/* The worker deletes the temporary file of an abandoned attempt. */
-static void jd_abandoned(jb_transfer_t *base) {
-  (void)jb_file_writer_abort(&((jd_job_t *)base)->writer);
+static void jd_settle(jb_transfer_t *base, bool publish) {
+  jd_job_t *job = (jd_job_t *)base;
+  if (publish) {
+    const hal_status_t status = jb_file_writer_commit(&job->writer, &job->replaced);
+    (void)jd_file_step(
+        job, status,
+        job->replaced
+            ? "the destination is replaced, but its directory cannot be flushed to the disk"
+            : "cannot publish the destination file");
+  }
+  (void)jb_file_writer_abort(&job->writer);
 }
 
 static void jd_destroy(jb_transfer_t *base) { free(base); }
 
-static const jb_transfer_ops_t jd_ops = {jd_step, jd_ended, jd_abandoned, jd_destroy};
+static const jb_transfer_ops_t jd_ops = {.begin = jd_begin,
+                                         .step = jd_step,
+                                         .ended = jd_ended,
+                                         .settle = jd_settle,
+                                         .destroy = jd_destroy};
 
 static hal_status_t jd_transfer_status(const jd_job_t *job, bool *transient) {
   const CURLcode code = job->base.code;
@@ -182,7 +212,7 @@ static hal_status_t jd_transfer_status(const jd_job_t *job, bool *transient) {
   if ((code == CURLE_OK && http / 100 != 2) ||
       (code == CURLE_HTTP_RETURNED_ERROR && !jb_transfer_proxy_refused(&job->base)))
     return jb_transfer_http_status(http, transient);
-  if (job->left_https)
+  if (job->left_https && (code == CURLE_UNSUPPORTED_PROTOCOL || code == CURLE_URL_MALFORMAT))
     return HAL_EPERM;
   if (code == CURLE_WRITE_ERROR && job->overflow)
     return HAL_EOVERFLOW;
@@ -215,13 +245,6 @@ static hal_status_t jd_check_urls(const char *url, const char *proxy,
   return jd_fail(result, HAL_EINVAL, "unsupported proxy scheme");
 }
 
-/* Before the worker starts or when it failed to. */
-static hal_status_t jd_discard(jd_job_t *job, hal_status_t status) {
-  (void)jb_file_writer_abort(&job->writer);
-  jb_transfer_discard(&job->base);
-  return status;
-}
-
 /* Reports progress on the calling thread. */
 typedef struct {
   jd_job_t *job;
@@ -244,53 +267,41 @@ static void jd_report(void *context) {
   report->options->progress(report->options->context, report->attempt, bytes, expected);
 }
 
-/* Replace the destination with the prepared file. A cancellation or the deadline
- * that came with the last fragment still wins. */
-static hal_status_t jd_publish(jd_job_t *job, const jb_transfer_watch_t *watch,
-                               jb_download_result_t *result) {
-  hal_status_t status = jb_transfer_ready(watch);
-  const char *reason = jb_transfer_problem(status);
-  if (status == HAL_OK) {
-    status = job->prepare_status;
-    if (status == HAL_OK)
-      status = jb_file_writer_commit(&job->writer, &result->replaced);
-    reason = result->replaced
-                 ? "the destination is replaced, but its directory cannot be flushed to the disk"
-                 : "cannot publish the destination file";
-  }
-  (void)jb_file_writer_abort(&job->writer);
-  return status == HAL_OK ? HAL_OK : jd_fail(result, status, reason);
+/* The status of an attempt that the call has stopped. */
+static hal_status_t jd_stopped(const jb_transfer_stop_t *stop, jb_download_result_t *result,
+                               bool *transient) {
+  *transient = stop->status == HAL_ETIMEOUT && stop->within_deadline;
+  return jd_fail(result, stop->status,
+                 stop->status == HAL_ECANCELED ? "canceled"
+                                               : "the attempt outlived its time limit");
 }
 
-/* The result of a transfer whose worker is done; its writer is ours again. */
-static hal_status_t jd_finish(jd_job_t *job, const jb_transfer_watch_t *watch,
-                              const jb_transfer_stop_t *stop, jb_download_result_t *result,
-                              bool *transient) {
+/* The status of a transfer that failed by itself. */
+static hal_status_t jd_failed(const jd_job_t *job, hal_status_t status,
+                              jb_download_result_t *result) {
   const jb_transfer_t *base = &job->base;
-  const bool obeyed = stop->status == HAL_ETIMEOUT && base->code == CURLE_ABORTED_BY_CALLBACK;
-  hal_status_t status = jd_transfer_status(job, transient);
-  if (stop->status == HAL_ECANCELED) {
-    status = HAL_ECANCELED;
-    *transient = false;
-  } else if (obeyed) {
-    status = HAL_ETIMEOUT;
-    *transient = stop->within_deadline;
-  }
-  if (status == HAL_OK)
-    return jd_publish(job, watch, result);
-  (void)jb_file_writer_abort(&job->writer);
   const char *reason = base->error[0] != '\0' ? base->error : curl_easy_strerror(base->code);
-  if (status == HAL_ECANCELED)
-    reason = "canceled";
-  else if (obeyed)
-    reason = "the attempt outlived its time limit";
-  else if (job->overflow)
+  if (job->overflow)
     reason = "the announced body is larger than max_bytes";
   else if (base->code == CURLE_WRITE_ERROR)
     reason = "cannot write the destination file";
   else if (base->code == CURLE_OK)
     reason = "the final response is not 2xx";
   return jd_fail(result, status, reason);
+}
+
+/* The result of an attempt whose worker is done. A failure of its own tells more
+ * than the time limit that came meanwhile; a cancellation always wins. */
+static hal_status_t jd_finish(const jd_job_t *job, const jb_transfer_stop_t *stop,
+                              jb_download_result_t *result, bool *transient) {
+  if (stop->status == HAL_ECANCELED)
+    return jd_stopped(stop, result, transient);
+  if (job->file_status != HAL_OK)
+    return jd_fail(result, job->file_status, job->file_problem);
+  const hal_status_t status = jd_transfer_status(job, transient);
+  if (stop->status != HAL_OK && (status == HAL_OK || job->base.code == CURLE_ABORTED_BY_CALLBACK))
+    return jd_stopped(stop, result, transient);
+  return status == HAL_OK ? HAL_OK : jd_failed(job, status, result);
 }
 
 /* One transfer into a new temporary file; publishes it on success. */
@@ -300,22 +311,23 @@ static hal_status_t jd_attempt(const char *url, const char *destination,
                                bool *transient, uint64_t *retry_after_ms) {
   *transient = false;
   *retry_after_ms = 0u;
-  jd_job_t *job = calloc(1u, sizeof(*job));
+  const size_t path_size = strlen(destination) + 1u;
+  jd_job_t *job = calloc(1u, sizeof(*job) + path_size);
   if (job == NULL || !jb_transfer_init(&job->base, &jd_ops)) {
     free(job);
     return jd_fail(result, HAL_ENOMEM, "out of memory");
   }
+  job->destination = (char *)(job + 1);
+  memcpy(job->destination, destination, path_size);
   job->write_status = HAL_OK;
+  job->file_status = HAL_OK;
   job->max_bytes = options->max_bytes;
   job->watch_activity = limits->idle_timeout_ms != 0u;
-  hal_status_t status = jb_file_writer_begin(destination, options->max_bytes, &job->writer);
-  if (status != HAL_OK)
-    return jd_discard(job, jd_fail(result, status, "cannot create the destination file"));
   const CURLcode configured = jd_configure(job, url, options, limits->environment_proxy);
   if (configured != CURLE_OK) {
+    jb_transfer_discard(&job->base);
     result->transfer_error = (int32_t)configured;
-    return jd_discard(job, jd_fail(result, jb_transfer_option_status(configured),
-                                   curl_easy_strerror(configured)));
+    return jd_fail(result, jb_transfer_option_status(configured), curl_easy_strerror(configured));
   }
   jd_report_t report = {job, options, result, attempt, 0u, 0u};
   const jb_transfer_watch_t watch = {.deadline = limits->deadline,
@@ -325,9 +337,11 @@ static hal_status_t jd_attempt(const char *url, const char *destination,
                                      .context = options->context,
                                      .report = jd_report,
                                      .report_context = &report};
-  status = jb_transfer_start(&job->base, &watch);
-  if (status != HAL_OK)
-    return jd_discard(job, jd_fail(result, status, jb_transfer_problem(status)));
+  hal_status_t status = jb_transfer_start(&job->base, &watch);
+  if (status != HAL_OK) {
+    jb_transfer_discard(&job->base);
+    return jd_fail(result, status, jb_transfer_problem(status));
+  }
   jb_transfer_stop_t stop;
   const bool done = jb_transfer_watch(&job->base, &watch, &stop);
   if (stop.began) {
@@ -338,13 +352,10 @@ static hal_status_t jd_attempt(const char *url, const char *destination,
   }
   if (done) {
     *retry_after_ms = job->retry_after_ms;
-    status = jd_finish(job, &watch, &stop, result, transient);
+    result->replaced = job->replaced;
+    status = jd_finish(job, &stop, result, transient);
   } else {
-    /* The worker deletes the temporary file when libcurl returns. */
-    *transient = stop.status == HAL_ETIMEOUT && stop.within_deadline;
-    status =
-        jd_fail(result, stop.status,
-                stop.status == HAL_ECANCELED ? "canceled" : "the attempt outlived its time limit");
+    status = jd_stopped(&stop, result, transient);
   }
   jb_transfer_release(&job->base);
   return status;

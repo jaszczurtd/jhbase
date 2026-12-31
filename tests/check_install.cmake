@@ -176,7 +176,7 @@ endif()
 # the status headers and, with LIBRARY, the static library.
 function(consumer name prefix library)
   set(dir "${JB_WORK}/${name}")
-  set(code "#include <jb/array.h>\n#include <jb/endian.h>\n#include <jb/sha256.h>\n#include <jb/status.h>\n")
+  set(code "#include <jb/array.h>\n#include <jb/endian.h>\n#include <jb/http_files.h>\n#include <jb/sha256.h>\n#include <jb/status.h>\n")
   if(library)
     string(APPEND code "#include <jb/utf8.h>\n#include <jb/json_pointer.h>\n"
       "#include <jb/string.h>\n#include <jb/vector.h>\n#include <jb/map.h>\n")
@@ -184,7 +184,7 @@ function(consumer name prefix library)
       string(APPEND code "#include <jb/unicode.h>\n")
     endif()
     if(JB_HOST)
-      string(APPEND code "#include <jb/file.h>\n#include <jb/process.h>\n#include <jb/json_tree.h>\n#include <jb/filesystem.h>\n#include <jb/serial.h>\n#include <jb/thread.h>\n")
+      string(APPEND code "#include <jb/file.h>\n#include <jb/process.h>\n#include <jb/json_tree.h>\n#include <jb/filesystem.h>\n#include <jb/serial.h>\n#include <jb/socket_host.h>\n#include <jb/socket_transport.h>\n#include <jb/thread.h>\n")
     endif()
     if(JB_ARCHIVE)
       string(APPEND code "#include <jb/archive.h>\n")
@@ -242,7 +242,16 @@ function(consumer name prefix library)
         "  jb_thread_t worker;\n  int worked = 0;\n"
         "  if (jb_thread_start(&worker, work, &worked) != HAL_OK) return 21;\n"
         "  while (!jb_thread_try_join(&worker)) jb_sleep_ms(1u);\n"
-        "  if (worked != 1) return 22;\n")
+        "  if (worked != 1) return 22;\n"
+        "  static jb_mutex_t pool_lock = JB_MUTEX_INIT;\n  static jb_socket_t sockets[1];\n"
+        "  jb_socket_pool_t pool;\n  jb_socket_transport_t transport;\n  uint16_t port = 0u;\n"
+        "  const jb_net_endpoint_t local = {JB_NET_AF_INET, {127u, 0u, 0u, 1u}, 4u, 0u, 0u};\n"
+        "  if (jb_socket_pool_init(&pool, sockets, COUNTOF(sockets), &jb_socket_host_hooks, &pool_lock) != HAL_OK) return 23;\n"
+        "  if (jb_socket_transport_open(&transport, &pool, &local, 1u) != HAL_OK) return 24;\n"
+        "  if (jb_socket_local_port(transport.listener, &port) != HAL_OK || port == 0u) return 25;\n"
+        "  void *connection = 0;\n  jb_net_endpoint_t remote;\n"
+        "  if (jb_socket_transport.accept(&transport, &connection, &remote) != HAL_EAGAIN) return 26;\n"
+        "  jb_socket_transport_close(&transport);\n")
     endif()
     string(APPEND code "  size_t bad = 0;\n"
       "  if (status == HAL_OK) status = jb_utf8_validate(text, 2u, &bad);\n")

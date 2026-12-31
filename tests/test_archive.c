@@ -8,7 +8,6 @@
 #include "jb/array.h"
 #include "jb/filesystem.h"
 #include "jb/utf8.h"
-#include "test_file.h"
 #include "test_heap.h"
 #include "unity.h"
 #include <archive.h>
@@ -127,22 +126,10 @@ static bool exists(const char *relative) {
   return jb_fs_status(in_destination(2, relative), false, &info) == HAL_OK;
 }
 
-/* Windows CRT narrow paths use the ANSI code page; open UTF-8 names as UTF-16. */
-static FILE *open_utf8(const char *path) {
-#ifdef _WIN32
-  wchar_t wide[8192];
-  FILE *file = NULL;
-  if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, (int)COUNTOF(wide)) == 0)
-    return NULL;
-  return _wfopen_s(&file, wide, L"rb") == 0 ? file : NULL;
-#else
-  return jb_test_file_open(path, "rb");
-#endif
-}
-
 static void expect_content(const char *relative, const char *expected) {
-  FILE *file = open_utf8(in_destination(1, relative));
-  TEST_ASSERT_NOT_NULL_MESSAGE(file, relative);
+  FILE *file = NULL;
+  TEST_ASSERT_EQUAL_MESSAGE(HAL_OK, jb_fs_open(in_destination(1, relative), false, &file),
+                            relative);
   char buffer[256];
   const size_t length = fread(buffer, 1, sizeof(buffer), file);
   TEST_ASSERT_EQUAL_INT(0, fclose(file));
@@ -227,8 +214,8 @@ static void add_hardlink(struct archive *writer, const char *name, const char *t
 }
 
 static void save_fixture(void) {
-  FILE *file = jb_test_file_open(archive_path, "wb");
-  TEST_ASSERT_NOT_NULL(file);
+  FILE *file = NULL;
+  TEST_ASSERT_EQUAL(HAL_OK, jb_fs_open(archive_path, true, &file));
   TEST_ASSERT_EQUAL_size_t(fixture_size, fwrite(fixture, 1, fixture_size, file));
   TEST_ASSERT_EQUAL_INT(0, fclose(file));
 }

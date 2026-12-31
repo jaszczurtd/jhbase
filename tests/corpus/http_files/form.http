@@ -1,0 +1,11 @@
+--AaB03x
+Content-Disposition: form-data; name="path"
+
+logs
+--AaB03x
+Content-Disposition: form-data; name="file"; filename="new.txt"
+Content-Type: text/plain
+
+hello
+--AaB
+--AaB03x--

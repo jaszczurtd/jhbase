@@ -1,15 +1,128 @@
 #ifndef JB_LIBRARY_EXERCISE_H
 #define JB_LIBRARY_EXERCISE_H
 #include "jb/endian.h"
+#include "jb/http_files.h"
 #include "jb/json_number.h"
 #include "jb/json_pointer.h"
 #include "jb/json_writer.h"
 #include "jb/literal.h"
 #include "jb/sha256.h"
 #include <jb/array.h>
+#include <string.h>
 #ifdef JB_TEST_UNICODE
 #include "jb/unicode.h"
 #endif
+
+/* A client that sends one request and keeps the answer. */
+typedef struct {
+  const char *request;
+  bool accepted;
+  char answer[256];
+  size_t length;
+} exercise_client_t;
+
+static inline hal_status_t exercise_accept(void *context, void **out_connection,
+                                           jb_net_endpoint_t *out_remote) {
+  exercise_client_t *client = (exercise_client_t *)context;
+  if (client->accepted) {
+    return HAL_EAGAIN;
+  }
+  client->accepted = true;
+  *out_connection = client;
+  out_remote->family = JB_NET_AF_INET;
+  return HAL_OK;
+}
+
+static inline hal_status_t exercise_receive(void *context, void *connection, void *buffer,
+                                            size_t capacity, size_t *out_length) {
+  (void)connection;
+  const char *request = ((const exercise_client_t *)context)->request;
+  *out_length = strlen(request);
+  if (*out_length > capacity) {
+    return HAL_EIO;
+  }
+  memcpy(buffer, request, *out_length);
+  return HAL_OK;
+}
+
+static inline hal_status_t exercise_send(void *context, void *connection, const void *data,
+                                         size_t length, size_t *out_sent) {
+  (void)connection;
+  exercise_client_t *client = (exercise_client_t *)context;
+  if (length > sizeof(client->answer) - client->length) {
+    return HAL_EIO;
+  }
+  memcpy(client->answer + client->length, data, length);
+  client->length += length;
+  *out_sent = length;
+  return HAL_OK;
+}
+
+static inline bool exercise_is_connected(void *context, void *connection) {
+  return context == connection;
+}
+
+static inline void exercise_close(void *context, void *connection) {
+  (void)context;
+  (void)connection;
+}
+
+static inline uint32_t exercise_clock(void *context) {
+  (void)context;
+  return 0u;
+}
+
+static inline hal_status_t exercise_stat(const char *path, jb_http_file_info_t *out_info,
+                                         void *user) {
+  (void)user;
+  out_info->exists = strcmp(path, "/www/a.txt") == 0;
+  out_info->size = 4u;
+  return HAL_OK;
+}
+
+static inline hal_status_t exercise_read(const char *path, size_t offset, void *buffer,
+                                         size_t capacity, size_t *out_length, void *user) {
+  (void)path;
+  (void)user;
+  if (offset == 0u && capacity >= 4u) {
+    memcpy(buffer, "text", 4u);
+    *out_length = 4u;
+  }
+  return HAL_OK;
+}
+
+static inline bool http_exercise(void) {
+  static exercise_client_t client = {"GET /f/a.txt HTTP/1.1\r\nHost: unit\r\n\r\n", false, {0}, 0u};
+  static const jb_transport_t transport = {exercise_accept,       exercise_receive, exercise_send,
+                                           exercise_is_connected, exercise_close,   exercise_clock};
+  static const jb_http_server_config_t server_config = {&transport, &client, 2u,  8u, 1u, 64u, 4u,
+                                                        4u,         200u,    32u, 0u, 0u, 0u,  0u};
+  static void *server_memory[(JB_HTTP_SERVER_MEMORY_SIZE(2u, 8u, 1u, 64u, 4u, 200u, 32u) +
+                              sizeof(void *) - 1u) /
+                             sizeof(void *)];
+  static jb_http_server_t server;
+  static const jb_http_files_config_t files_config = {&server, 1u, 16u, 16u};
+  static void
+      *files_memory[(JB_HTTP_FILES_MEMORY_SIZE(1u, 16u) + sizeof(void *) - 1u) / sizeof(void *)];
+  static jb_http_files_t files;
+  jb_http_mount_config_t mount;
+  memset(&mount, 0, sizeof(mount));
+  mount.url_prefix = "/f";
+  mount.fs_root = "/www";
+  mount.stat = exercise_stat;
+  mount.read = exercise_read;
+  if (jb_http_server_init(&server, &server_config, server_memory, sizeof(server_memory)) !=
+          HAL_OK ||
+      jb_http_files_init(&files, &files_config, files_memory, sizeof(files_memory)) != HAL_OK ||
+      jb_http_files_mount(&files, &mount) != HAL_OK) {
+    return false;
+  }
+  jb_http_server_poll(&server);
+  static const char status[] = "HTTP/1.1 200 OK\r\n", body[] = "\r\n\r\ntext";
+  return client.length > sizeof(status) + sizeof(body) &&
+         memcmp(client.answer, status, sizeof(status) - 1u) == 0 &&
+         memcmp(client.answer + client.length + 1u - sizeof(body), body, sizeof(body) - 1u) == 0;
+}
 
 /* Shared by the freestanding linker probe and the host allocation guard. */
 static inline int library_exercise(void) {
@@ -31,6 +144,9 @@ static inline int library_exercise(void) {
   jb_sha256_final(&sha, digest);
   if (jb_load_be32(digest) != 0xba7816bfu || jb_load_le16(digest + 30) != 0xad15u) {
     return 10;
+  }
+  if (!http_exercise()) {
+    return 11;
   }
   static const char input[] = "{\"id\":18446744073709551615,\"gain\":0.22,\"unit\":\"V\"}";
   static jb_json_token_t tokens[4];

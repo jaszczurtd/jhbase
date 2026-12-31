@@ -38,6 +38,15 @@ must not overlap an input string or the output buffer; these overlaps give
 
 ## Entries and directories
 
+`jb_fs_open` opens a binary C stream by its UTF-8 path, either to read a file
+or to write it from the beginning. It follows links. A program started meanwhile
+does not inherit the stream, but on POSIX systems a child process shares it from
+`fork()` until `exec` closes it. On Windows other programs can still read the
+open file but not write to it, and opening a file that another program uses in a
+conflicting way gives `HAL_EBUSY`. Close the stream with `fclose()`. When
+readers must never see a half-written file, use atomic publication from
+[the file API](host.md).
+
 `jb_fs_status` returns kind and regular-file size, with an explicit choice
 of whether to follow the final link. `jb_fs_list` reports immediate entries
 except `.` and `..` in unspecified native order. The callback borrows each

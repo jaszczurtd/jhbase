@@ -13,6 +13,9 @@ jhbase defines the status codes (`jb/status.h`) and `COUNTOF` (`jb/array.h`)
 used by JaszczurHAL. Its [byte-order helpers and SHA-256 core](doc/en/bytes.md)
 are also used by HAL, which builds the core into its firmware libraries.
 The library does not configure or link HAL.
+The [HTTP server and file service](doc/en/http_server.md) run on any connection,
+in firmware and in host programs. [TCP and UDP sockets](doc/en/sockets.md) have
+one API for Linux, Windows and lwIP.
 
 Build with CMake 3.22 or later and a C11/C++17 compiler. Prepare Unity with
 `./scripts/ensure_tools.sh unity` on Linux or

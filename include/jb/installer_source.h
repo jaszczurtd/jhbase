@@ -50,6 +50,7 @@ typedef hal_status_t (*jb_install_archive_fn)(const char *archive, void *context
  * the same cache entry under its lock. options bounds transfer, hash reads
  * and lock wait.
  * result is cleared first and identifies download or verification failures.
+ * Its replaced flag is set only when the cache entry got the new archive.
  * Hold a successful jb_download_global_init for calls that can fetch.
  * @return HAL_OK, bad arguments, file/lock/download errors, HAL_EPROTO for
  * a SHA-256 mismatch, or the archive callback's status.

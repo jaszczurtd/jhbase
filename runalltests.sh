@@ -204,7 +204,8 @@ memcheck_host() (
 memcheck() {
   configure "${JB_GATE}/memcheck" -DJHBASE_LTO=ON -DJHBASE_UNICODE=ON
   for jb_test in test_utf8 test_json test_numbers test_writer test_containers test_map test_endian \
-      test_sha256 test_cxx test_float_format test_allocation test_serial test_thread \
+      test_sha256 test_http_server test_http_files test_cxx test_float_format test_allocation \
+      test_serial test_thread test_socket test_http_loopback \
       test_literal_probe_c test_literal_probe_cpp example_json_numbers_c \
       example_json_numbers_cpp example_json_writer_c example_json_writer_cpp \
       example_containers_c example_containers_cpp \
@@ -233,12 +234,15 @@ memcheck() {
 }
 
 fuzz() {
+  local jb_seeds
   configure "${JB_GATE}/fuzz" -DBUILD_TESTING=OFF -DJHBASE_FUZZ=ON -DJHBASE_UNICODE=ON -DJHBASE_HOST=OFF \
     -DJHBASE_ARCHIVE=OFF -DJHBASE_DOWNLOAD=OFF -DJHBASE_SEND=OFF -DJHBASE_INSTALLER=OFF \
     -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18
-  for jb_fuzzer in json numbers writer; do
+  for jb_fuzzer in json numbers writer http_server http_files; do
+    jb_seeds="${JB_ROOT}/tests/corpus"
+    [[ "$jb_fuzzer" != http_* ]] || jb_seeds+="/${jb_fuzzer}"
     mkdir -p "${JB_GATE}/fuzz/${jb_fuzzer}/corpus" "${JB_GATE}/fuzz/${jb_fuzzer}/artifacts"
-    cp "${JB_ROOT}"/tests/corpus/* "${JB_GATE}/fuzz/${jb_fuzzer}/corpus/"
+    find "$jb_seeds" -maxdepth 1 -type f -exec cp -t "${JB_GATE}/fuzz/${jb_fuzzer}/corpus/" {} +
     ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
       "${JB_GATE}/fuzz/fuzz_${jb_fuzzer}" "${JB_GATE}/fuzz/${jb_fuzzer}/corpus" \
         -runs=100000 -seed=8259 -max_len=4096 -timeout=3 \

@@ -7,10 +7,10 @@ wyłącznie własną kopię źródeł.
 
 | Etap | Kontrole |
 | --- | --- |
-| `host` | GCC Release/LTO, testy UTF-8/JSON/liczb/writera/literałów, kolejności bajtów/SHA-256 i kontenerów, operacje systemu plików, C++17, niezależna kontrola najkrótszego zapisu, kompilowane literały i przykłady C/C++, odrzucanie błędnego ABI, przykładowe aplikacje C i C++ korzystające z zainstalowanego pakietu. |
+| `host` | GCC Release/LTO, testy UTF-8/JSON/liczb/writera/literałów, kolejności bajtów/SHA-256, kontenerów, serwera HTTP i gniazd, operacje systemu plików, C++17, niezależna kontrola najkrótszego zapisu, kompilowane literały i przykłady C/C++, odrzucanie błędnego ABI, przykładowe aplikacje C i C++ korzystające z zainstalowanego pakietu. |
 | `sanitizers` | Clang ASan, UBSan i LeakSanitizer obejmujące bibliotekę i programy testowe. |
 | `memcheck` | Valgrind uruchamia programy testowe, programy sprawdzające literały i przykłady. |
-| `fuzz` | Osobne przebiegi libFuzzer z ustalonym seedem dla parsera/UTF-8, dokładnych liczb/literałów i operacji writera; każdy ma ograniczoną liczbę prób. |
+| `fuzz` | Osobne przebiegi libFuzzer z ustalonym seedem dla parsera/UTF-8, dokładnych liczb/literałów, operacji writera, żądań HTTP i wysyłanych plików; każdy ma ograniczoną liczbę prób. |
 | `freestanding` | Buduje archiwa profili z `scripts/freestanding.sh` i linkuje program kontrolny. Zapisuje rozmiary i użycie stosu, odrzuca symbole alokacji we własnych obiektach i kompletnym programie. Uruchamia próby odrzucania błędnego ABI kompilatorami i flagami każdego profilu, bo część błędów pakowania zmienia tylko układ 32-bitowy. |
 | `comparison` | Przypięte porównanie coreJSON/yyjson z instrumentacją źródeł upstream i właściwego parsera. |
 | `clean` | Pierwszy configure/build/test w kopii źródeł ze spacjami, bez stanu buildu, potem build przyrostowy; wszystko najstarszym obsługiwanym CMake (`third_party/cmake_minimum_version.conf`). Każde `cmake_minimum_required` musi deklarować tę wersję. |
@@ -47,7 +47,10 @@ Testy zawierają niezależne wektory bajtów i składni, zdekodowane duplikaty
 nazw, dokładne tokeny liczb, granice pojemności, niezmienność wyjść, głębokie
 zagnieżdżenia i ponowne użycie scratch. Nie zależą od Pythona ani SDK.
 Fuzzing sprawdza też zakresy tokenów, relacje rodziców/rodzeństwa i zdekodowane
-UTF-8. Ograniczony przebieg jest smoke testem, nie dowodem pełnego pokrycia.
+UTF-8. Fuzzery HTTP podają każde żądanie w całości i w kawałkach, a potem
+oczekują tej samej odpowiedzi, złożonej z jednej kompletnej wiadomości. Przy
+wysyłaniu plików sprawdzają też ścieżkę i bajty, które trafiają do zapisu.
+Ograniczony przebieg jest smoke testem, nie dowodem pełnego pokrycia.
 
 Przygotuj raz źródła porównania, a potem uruchom pełną bramkę Linuksa:
 
@@ -179,6 +182,19 @@ Przypadki anulowania odwzorowują `cmake --build` z ninja: proces główny ginie
 SIGINT, inny proces jego grupy zatrzymuje potomka we własnej grupie procesów,
 a drzewo ignorujące SIGINT ginie, gdy timeout skróci okres oczekiwania.
 Scenariusze należą do istniejących konfiguracji hosta, sanitizerów, memcheck i Windows.
+
+## Testy gniazd
+
+`test_socket` i `test_http_loopback` używają prawdziwych gniazd pętli zwrotnej
+i nie łączą się z innym komputerem. Przypadki IPv6 wymagają adresu `::1`;
+w systemie bez niego są zgłaszane jako pominięte. Na Linuksie `test_socket`
+wstrzymuje też połączenia i podstawia błędy wywołań systemu przez `--wrap`.
+
+`test_http_loopback` uruchamia serwer HTTP na porcie. Sprawdza żądanie
+nadchodzące po jednym bajcie, powolne odbieranie odpowiedzi, klientów znikających
+w trakcie żądania i odpowiedzi, więcej klientów niż miejsc, zajęty port, ponowny
+start na tym samym porcie i każdy limit czasu. Test przesuwa zegar serwera, więc
+na te limity nie czeka.
 
 ## Testy archiwów
 

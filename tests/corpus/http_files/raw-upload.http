@@ -1,0 +1,4 @@
+PUT /f/new+file.bin HTTP/1.1
+Content-Length: 4
+
+body

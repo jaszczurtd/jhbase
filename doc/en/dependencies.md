@@ -41,9 +41,10 @@ pointer width.
 A parent project that adds jhbase with `add_subdirectory` builds the library
 only when it links `jb::base`, and registers no jhbase tests. Its install
 writes just the status headers (`abi.h`, `array.h`, `endian.h`, `sha256.h`,
-`status.h`) and the `jb::status` package; `JHBASE_INSTALL_LIBRARY=ON` adds the
-library and the remaining headers. The parent supplies the SHA-256 code in its
-own archive.
+`status.h`), the headers of the [HTTP server](http_server.md) (`net.h`,
+`transport.h`, `http_server.h`, `http_files.h`) and the `jb::status` package;
+`JHBASE_INSTALL_LIBRARY=ON` adds the library and the remaining headers. The
+parent supplies the SHA-256 and HTTP code in its own archive.
 
 ## Optional Unicode
 

@@ -1361,13 +1361,19 @@ static void test_streaming_prepare_leaves_only_the_publication() {
   TEST_ASSERT_EQUAL(HAL_OK, jb_file_writer_commit(&writer, &changed));
   TEST_ASSERT_TRUE(changed);
   TEST_ASSERT_EQUAL_STRING("new", contents().c_str());
-  // Another content after the comparison is replaced, also one of the same size.
-  for (const std::string edited : {"old", "older"}) {
+  // Another content after the comparison is replaced when either its size or its
+  // modification time tells.
+  const struct {
+    std::string text;
+    std::chrono::hours later;
+  } edits[] = {{"old", std::chrono::hours(1)}, {"older", std::chrono::hours(0)}};
+  for (const auto &edit : edits) {
+    fs::last_write_time(destination, before);
     writer = writer_with(path, "new");
     TEST_ASSERT_EQUAL(HAL_OK, jb_file_writer_prepare(writer));
-    TEST_ASSERT_EQUAL(
-        HAL_OK, jb_file_write_atomic(path.c_str(), edited.data(), edited.size(), false, &changed));
-    fs::last_write_time(destination, before + std::chrono::hours(1));
+    TEST_ASSERT_EQUAL(HAL_OK, jb_file_write_atomic(path.c_str(), edit.text.data(), edit.text.size(),
+                                                   false, &changed));
+    fs::last_write_time(destination, before + edit.later);
     changed = false;
     TEST_ASSERT_EQUAL(HAL_OK, jb_file_writer_commit(&writer, &changed));
     TEST_ASSERT_TRUE(changed);

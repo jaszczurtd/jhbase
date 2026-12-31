@@ -23,6 +23,7 @@
 #include "jb/status.h"
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -50,6 +51,20 @@ typedef struct {
  * HAL_EINVAL, HAL_EPROTO, HAL_EPERM, HAL_ENOMEM, HAL_EOVERFLOW or HAL_EIO.
  */
 hal_status_t jb_fs_status(const char *path, bool follow_symlinks, jb_fs_info_t *out);
+
+/** Open a binary C stream, following links as fopen() does.
+ * A program started meanwhile does not inherit it; on POSIX systems a child
+ * process has it from fork() until exec closes it. While it is open on Windows,
+ * other programs can read the file but not write to it.
+ * @param path Required UTF-8 path. Linux also opens a directory for reading,
+ * and then the first read fails; check the kind with jb_fs_status().
+ * @param write False reads an existing file. True creates the file or empties
+ * an existing one.
+ * @param out Required stream, assigned only on success. Close it with fclose().
+ * @return HAL_OK, HAL_ENOENT, HAL_EPERM, HAL_EBUSY for a file that another
+ * program uses, or a filesystem/argument/encoding/allocation error.
+ */
+hal_status_t jb_fs_open(const char *path, bool write, FILE **out);
 
 /** Get the process working directory as an absolute UTF-8 path.
  * @param buffer Output, NUL-terminated on success; (NULL,0) measures.

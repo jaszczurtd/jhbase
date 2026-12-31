@@ -41,6 +41,15 @@ daje `HAL_EINVAL`.
 
 ## Wpisy i katalogi
 
+`jb_fs_open` otwiera binarny strumień C po ścieżce UTF-8: do odczytu pliku
+albo do zapisania go od początku. Podąża za dowiązaniami. Uruchomiony w tym czasie
+program nie dziedziczy strumienia, ale w systemach POSIX proces potomny
+współdzieli go od `fork()` do chwili, gdy zamknie go `exec`. Na Windows inne
+programy mogą w tym czasie czytać otwarty plik, ale nie mogą go zapisywać,
+a otwarcie pliku, którego inny program używa w sposób z tym sprzeczny, daje
+`HAL_EBUSY`. Strumień zamykasz przez `fclose()`. Jeśli nikt nie może zobaczyć
+niedokończonego pliku, użyj atomowej publikacji z [API plików](host.md).
+
 `jb_fs_status` zwraca rodzaj wpisu i rozmiar zwykłego pliku; jawnie wybierz,
 czy odczyt podąża za końcowym dowiązaniem. `jb_fs_list` przekazuje bezpośrednie
 wpisy poza `.` i `..` w nieustalonej kolejności natywnej. Callback pożycza

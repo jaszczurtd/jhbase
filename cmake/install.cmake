@@ -41,7 +41,8 @@ math(EXPR jb_pointer_bits "${CMAKE_SIZEOF_VOID_P} * 8")
 set(jb_abi_profile "natural-ptr${jb_pointer_bits}-status32-bool8")
 
 set(jb_cmake_dir "${CMAKE_INSTALL_LIBDIR}/cmake/jhbase")
-set(jb_status_headers abi.h array.h endian.h sha256.h status.h)
+set(jb_status_headers abi.h array.h endian.h http_files.h http_server.h net.h sha256.h status.h
+  transport.h)
 list(TRANSFORM jb_status_headers PREPEND "${PROJECT_SOURCE_DIR}/include/jb/")
 install(FILES ${jb_status_headers} DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/jb"
         COMPONENT jhbase_status)

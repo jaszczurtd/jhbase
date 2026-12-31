@@ -22,6 +22,8 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+
+#include <share.h>
 #define FS_SEPARATOR '\\'
 #else
 #include <dirent.h>
@@ -679,6 +681,30 @@ hal_status_t jb_fs_status(const char *path, bool follow_symlinks, jb_fs_info_t *
     *out = info;
   jb_string_destroy(&trimmed);
   return status;
+}
+
+hal_status_t jb_fs_open(const char *path, bool write, FILE **out) {
+  if (out == NULL)
+    return HAL_EINVAL;
+#ifdef _WIN32
+  wchar_t *wide = NULL;
+  const hal_status_t status = fs_wide(path, &wide);
+  if (status != HAL_OK)
+    return status;
+  FILE *file = _wfsopen(wide, write ? L"wbN" : L"rbN", _SH_DENYWR);
+  const DWORD error = errno == EMFILE ? ERROR_TOO_MANY_OPEN_FILES : _doserrno;
+  fs_release(wide);
+#else
+  const hal_status_t status = fs_text(path);
+  if (status != HAL_OK)
+    return status;
+  FILE *file = fopen(path, write ? "wbe" : "rbe");
+  const int error = errno;
+#endif
+  if (file == NULL)
+    return fs_error(error);
+  *out = file;
+  return HAL_OK;
 }
 
 hal_status_t jb_fs_cwd(char *buffer, size_t capacity, size_t *required) {

@@ -15,6 +15,8 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+
+#include <io.h>
 #include <winioctl.h>
 #else
 #include <dirent.h>
@@ -48,12 +50,8 @@ static const wchar_t *wide_path(size_t slot, const char *path) {
 #endif
 
 static void write_bytes(const char *path, const char *bytes) {
-#ifdef _WIN32
-  FILE *file = _wfopen(wide_path(0, path), L"wb");
-#else
-  FILE *file = fopen(path, "wb");
-#endif
-  TEST_ASSERT_NOT_NULL(file);
+  FILE *file = NULL;
+  TEST_ASSERT_EQUAL_MESSAGE(HAL_OK, jb_fs_open(path, true, &file), path);
   const size_t length = strlen(bytes);
   const size_t written = fwrite(bytes, 1, length, file);
   const int closed = fclose(file);
@@ -262,6 +260,75 @@ static void test_allocation_failure_preserves_outputs_and_releases_owners(void) 
     TEST_ASSERT_EQUAL(HAL_ENOMEM, status);
   }
   TEST_ASSERT_TRUE(succeeded);
+}
+
+static void assert_bytes(const char *path, const char *expected) {
+  FILE *file = NULL;
+  TEST_ASSERT_EQUAL_MESSAGE(HAL_OK, jb_fs_open(path, false, &file), path);
+  char bytes[64];
+  const size_t length = fread(bytes, 1, sizeof(bytes), file);
+  const int closed = fclose(file);
+  TEST_ASSERT_EQUAL_size_t(strlen(expected), length);
+  TEST_ASSERT_EQUAL_MEMORY(expected, bytes, length);
+  TEST_ASSERT_EQUAL_INT(0, closed);
+}
+
+static bool inherited(FILE *file) {
+#ifdef _WIN32
+  DWORD flags = 0;
+  TEST_ASSERT_TRUE(GetHandleInformation((HANDLE)_get_osfhandle(_fileno(file)), &flags));
+  return (flags & HANDLE_FLAG_INHERIT) != 0;
+#else
+  const int flags = fcntl(fileno(file), F_GETFD);
+  TEST_ASSERT_TRUE(flags >= 0);
+  return (flags & FD_CLOEXEC) == 0;
+#endif
+}
+
+static void test_open_reads_and_writes_binary_files(void) {
+  const char *path = test_path(0, "open-\xc5\xbc\xf0\x9f\xa6\x8e.bin");
+  write_bytes(path, "one\r\ntwo\n\x1athree");
+  assert_kind(path, false, JB_FS_REGULAR, 15);
+  assert_bytes(path, "one\r\ntwo\n\x1athree");
+  write_bytes(path, "new");
+  assert_bytes(path, "new");
+  for (unsigned write = 0; write < 2; ++write) {
+    FILE *file = NULL;
+    TEST_ASSERT_EQUAL(HAL_OK, jb_fs_open(path, write != 0, &file));
+    const bool passed_on = inherited(file);
+    TEST_ASSERT_EQUAL_INT(0, fclose(file));
+    TEST_ASSERT_FALSE(passed_on);
+  }
+}
+
+static void assert_open_fails(hal_status_t expected, const char *path, bool write) {
+  FILE *file = stderr;
+  TEST_ASSERT_EQUAL(expected, jb_fs_open(path, write, &file));
+  TEST_ASSERT_EQUAL_PTR(stderr, file);
+}
+
+static void test_open_reports_errors_and_keeps_the_stream(void) {
+  const char *path = test_path(0, "open-errors");
+  TEST_ASSERT_EQUAL(HAL_EINVAL, jb_fs_open(path, true, NULL));
+  assert_open_fails(HAL_ENOENT, path, false);
+  assert_open_fails(HAL_EINVAL, NULL, false);
+  assert_open_fails(HAL_EINVAL, "", true);
+  assert_open_fails(HAL_EPROTO, "bad\xff", true);
+  assert_open_fails(HAL_ENOENT, test_path(1, "open-missing/file"), true);
+#ifdef _WIN32
+  write_bytes(path, "shared");
+  fail_allocation = 1;
+  assert_open_fails(HAL_ENOMEM, path, false);
+  FILE *reader = NULL;
+  TEST_ASSERT_EQUAL(HAL_OK, jb_fs_open(path, false, &reader));
+  assert_bytes(path, "shared");
+  assert_open_fails(HAL_EBUSY, path, true);
+  TEST_ASSERT_EQUAL_INT(0, fclose(reader));
+  FILE *writer = NULL;
+  TEST_ASSERT_EQUAL(HAL_OK, jb_fs_open(path, true, &writer));
+  assert_open_fails(HAL_EBUSY, path, false);
+  TEST_ASSERT_EQUAL_INT(0, fclose(writer));
+#endif
 }
 
 typedef struct {
@@ -482,6 +549,16 @@ static void test_windows_remove_aliases_and_extended_root_metadata(void) {
 }
 #endif
 
+#ifndef _WIN32
+static void create_name_without_utf8(const char *directory) {
+  const int length = snprintf(output, sizeof(output), "%s/invalid\xff", directory);
+  TEST_ASSERT_TRUE(length > 0 && (size_t)length < sizeof(output));
+  const int file = open(output, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+  TEST_ASSERT_TRUE(file >= 0);
+  TEST_ASSERT_EQUAL_INT(0, close(file));
+}
+#endif
+
 static void test_directory_listing_utf8_skips_invalid_names(void) {
   const char *directory = test_path(0, "invalid-names");
   TEST_ASSERT_EQUAL(HAL_OK, jb_fs_mkdir(directory, false));
@@ -501,9 +578,7 @@ static void test_directory_listing_utf8_skips_invalid_names(void) {
   TEST_ASSERT_TRUE(file != INVALID_HANDLE_VALUE);
   TEST_ASSERT_TRUE(CloseHandle(file));
 #else
-  const int written = snprintf(output, sizeof(output), "%s/invalid\xff", directory);
-  TEST_ASSERT_TRUE(written > 0 && (size_t)written < sizeof(output));
-  write_bytes(output, "x");
+  create_name_without_utf8(directory);
 #endif
   entry_counts_t counts = {0, 0, 0, 0, false, HAL_OK};
   TEST_ASSERT_EQUAL(HAL_EPROTO, jb_fs_list(directory, collect_entry, &counts));
@@ -526,9 +601,7 @@ static void test_directory_listing_utf8_skips_invalid_names(void) {
 static void test_non_utf8_directory_entry_is_reported(void) {
   const char *directory = test_path(0, "invalid-entry");
   TEST_ASSERT_EQUAL(HAL_OK, jb_fs_mkdir(directory, false));
-  const int written = snprintf(output, sizeof(output), "%s/invalid\xff", directory);
-  TEST_ASSERT_TRUE(written > 0 && (size_t)written < sizeof(output));
-  write_bytes(output, "x");
+  create_name_without_utf8(directory);
   entry_counts_t counts = {0, 0, 0, 0, false, HAL_OK};
   const hal_status_t listed = jb_fs_list(directory, collect_entry, &counts);
   TEST_ASSERT_EQUAL(HAL_EPROTO, listed);
@@ -750,6 +823,8 @@ int main(int argc, char **argv) {
   RUN_TEST(test_join_and_resolve_native_roots);
   RUN_TEST(test_buffers_and_invalid_inputs_are_transactional);
   RUN_TEST(test_allocation_failure_preserves_outputs_and_releases_owners);
+  RUN_TEST(test_open_reads_and_writes_binary_files);
+  RUN_TEST(test_open_reports_errors_and_keeps_the_stream);
   RUN_TEST(test_directory_listing_unicode_and_callback_error);
   RUN_TEST(test_directory_listing_skips_removed_entries);
   RUN_TEST(test_directory_listing_utf8_skips_invalid_names);

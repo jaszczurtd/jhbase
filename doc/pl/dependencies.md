@@ -42,9 +42,10 @@ Plik wersji przyjmuje tylko tę samą wersję minor i tę samą szerokość wska
 Projekt nadrzędny, który dołącza jhbase przez `add_subdirectory`, buduje
 bibliotekę tylko wtedy, gdy linkuje `jb::base`, i nie rejestruje testów jhbase.
 Jego instalacja zapisuje same nagłówki statusów (`abi.h`, `array.h`,
-`endian.h`, `sha256.h`, `status.h`) i pakiet `jb::status`;
-`JHBASE_INSTALL_LIBRARY=ON` dokłada bibliotekę i pozostałe nagłówki. Kod
-SHA-256 dostarcza wtedy archiwum projektu nadrzędnego.
+`endian.h`, `sha256.h`, `status.h`), nagłówki [serwera HTTP](http_server.md)
+(`net.h`, `transport.h`, `http_server.h`, `http_files.h`) i pakiet
+`jb::status`; `JHBASE_INSTALL_LIBRARY=ON` dokłada bibliotekę i pozostałe
+nagłówki. Kod SHA-256 i HTTP dostarcza wtedy archiwum projektu nadrzędnego.
 
 ## Opcjonalne Unicode
 

@@ -18,8 +18,9 @@
  * Independent calls may run concurrently between jb_download_global_init and
  * jb_download_global_cleanup.
  *
- * libcurl runs each attempt on a worker thread; the callbacks of
- * jb_download_options_t and every limit stay on the calling thread.
+ * A worker thread runs each attempt with libcurl and does all work on files;
+ * the callbacks of jb_download_options_t and every limit stay on the calling
+ * thread.
  */
 #include "jb/cancel.h"
 #include "jb/status.h"
@@ -45,8 +46,12 @@ enum {
   JB_DOWNLOAD_BACKEND_CAPACITY = 64
 };
 
-/** Zero-initialize before setting fields. Every time limit is a hard limit; only
- * the start of the worker thread, before any transfer, can outlast it. */
+/** Zero-initialize before setting fields. Every time limit is a hard limit, with
+ * two exceptions: the start of the worker thread before any transfer, and the
+ * last step of a complete download. That step replaces the destination, on
+ * POSIX also flushes its directory, and deletes a temporary file that is not
+ * needed. Neither is interrupted, so a slow system can hold the call past its
+ * limit, also one that ends with HAL_OK. */
 typedef struct {
   uint64_t max_bytes;  /**< Body bytes stored by one attempt; 0 allows only an empty body.
                           A larger announced size fails before the body is read. */
@@ -63,8 +68,9 @@ typedef struct {
                                        more before a complete body is published; NULL disables it. */
   void *context;                    /**< Passed unchanged to progress and canceled; NULL allowed. */
   uint32_t connect_timeout_ms;      /**< Required; limit of one connection, also DNS and TLS. */
-  uint32_t timeout_ms;              /**< Budget of the whole call, including retries and the flush
-                                       of the file. Required by jb_download_file. */
+  uint32_t timeout_ms;              /**< Budget of the whole call, including retries and the work
+                                       on files, up to the replacement of the destination.
+                                       Required by jb_download_file. */
   uint32_t retry_delay_ms;          /**< Wait before another attempt; a longer Retry-After of the
                                        server wins. A wait that would end the budget stops retrying. */
   uint32_t max_attempts;            /**< Required; transfers including the first one. */
@@ -134,13 +140,13 @@ hal_status_t jb_download_info(jb_download_info_t *out);
  *
  * Cancellation, the deadline and, before TLS is up, the connection limit are
  * enforced on the calling thread. A worker that does not stop within 100 ms,
- * because a blocking system call holds it (Schannel fetching a CRL, a stuck
- * disk write), is abandoned: the call returns, and the worker deletes its
+ * because a blocking system call holds it (Schannel fetching a CRL, a disk that
+ * does not answer), is abandoned: the call returns, and the worker deletes its
  * temporary file when the system call returns.
  *
  * The worker flushes a complete file and compares it with the destination. The
- * calling thread then checks cancellation and the deadline once more and
- * replaces the destination; this last step is not interrupted. An identical
+ * calling thread then checks cancellation and the deadline once more and lets
+ * the worker replace the destination; this last step is not interrupted. An identical
  * destination stays unless its size or modification time has changed since the
  * comparison. Other writers are not locked out.
  *

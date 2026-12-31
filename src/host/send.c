@@ -63,7 +63,7 @@ static int js_connected(void *context, char *remote_address, char *local_address
   return CURL_PREREQFUNC_OK;
 }
 
-static const jb_transfer_ops_t js_ops = {NULL, NULL, NULL, js_destroy};
+static const jb_transfer_ops_t js_ops = {.destroy = js_destroy};
 
 static js_job_t *js_create(void) {
   js_job_t *job = calloc(1u, sizeof(*job));

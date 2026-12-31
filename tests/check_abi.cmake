@@ -3,11 +3,11 @@
 file(MAKE_DIRECTORY "${JB_WORK}")
 set(includes "#include \"jb/json.h\"\n#include \"jb/utf8.h\"\n#include \"jb/json_number.h\"\n#include \"jb/json_writer.h\"\n#include \"jb/literal.h\"\n")
 string(APPEND includes "#include \"jb/file.h\"\n#include \"jb/process.h\"\n#include \"jb/json_tree.h\"\n")
-string(APPEND includes "#include \"jb/endian.h\"\n#include \"jb/sha256.h\"\n")
+string(APPEND includes "#include \"jb/endian.h\"\n#include \"jb/sha256.h\"\n#include \"jb/http_files.h\"\n#include \"jb/socket.h\"\n")
 string(APPEND includes "#include \"jb/allocator.h\"\n#include \"jb/string.h\"\n#include \"jb/vector.h\"\n#include \"jb/map.h\"\n#include \"jb/filesystem.h\"\n")
 # jb/thread.h holds native lock objects, so only a host compiler can read it.
 if("${JB_FLAGS}" STREQUAL "")
-  string(APPEND includes "#include \"jb/thread.h\"\n")
+  string(APPEND includes "#include \"jb/thread.h\"\n#include \"jb/socket_transport.h\"\n#include \"jb/socket_host.h\"\n")
 endif()
 
 function(probe name source should_pass language)
@@ -78,6 +78,18 @@ foreach(language C CXX)
         FALSE "${language}")
   probe("pack_after_json_${language}"
         "#include \"jb/json.h\"\n#pragma pack(push, 1)\n#include \"jb/json_number.h\"\n#include \"jb/json_writer.h\"\n#pragma pack(pop)\n"
+        FALSE "${language}")
+  probe("pack_net_${language}"
+        "#include \"jb/status.h\"\n#pragma pack(push, 1)\n#include \"jb/net.h\"\n#pragma pack(pop)\n"
+        FALSE "${language}")
+  probe("pack_socket_${language}"
+        "#include \"jb/net.h\"\n#pragma pack(push, 1)\n#include \"jb/socket.h\"\n#pragma pack(pop)\n"
+        FALSE "${language}")
+  probe("pack_http_server_${language}"
+        "#include \"jb/transport.h\"\n#pragma pack(push, 1)\n#include \"jb/http_server.h\"\n#pragma pack(pop)\n"
+        FALSE "${language}")
+  probe("pack_http_files_${language}"
+        "#include \"jb/http_server.h\"\n#pragma pack(push, 1)\n#include \"jb/http_files.h\"\n#pragma pack(pop)\n"
         FALSE "${language}")
   if(NOT JB_MSVC)
     # The status keeps 32 bits under -fshort-enums (the ARM EABI default).

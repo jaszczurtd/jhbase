@@ -17,15 +17,20 @@ enum { JB_TRANSFER_POLL_MS = 50, JB_TRANSFER_SCHEME_CAPACITY = 16 };
 typedef struct jb_transfer jb_transfer_t;
 typedef struct jb_transfer_thread jb_transfer_thread_t;
 
-/* What the owner of a transfer adds. step, ended and abandoned run on the
- * worker without the lock. code, reply, proxy and the results that ended stores belong
+/* What the owner of a transfer adds. All but destroy run on the worker, without
+ * the lock and in this order. code, reply, proxy and whatever they store belong
  * to the worker until done, then to the caller. NULL skips an operation other
  * than destroy. */
 typedef struct {
-  void (*step)(jb_transfer_t *job);      /* after each step of libcurl */
-  void (*ended)(jb_transfer_t *job);     /* the handle, code, reply and proxy have the results */
-  void (*abandoned)(jb_transfer_t *job); /* the caller has given the transfer up */
-  void (*destroy)(jb_transfer_t *job);   /* free the structure that holds job */
+  /* Before the transfer; false ends the job without one. */
+  bool (*begin)(jb_transfer_t *job);
+  void (*step)(jb_transfer_t *job); /* after each step of libcurl */
+  /* The handle, code, reply and proxy have the results. True asks for publish. */
+  bool (*ended)(jb_transfer_t *job);
+  /* After every begin. publish: the call was still within its limits after
+   * ended, and the caller waits for the end of this step without a limit. */
+  void (*settle)(jb_transfer_t *job, bool publish);
+  void (*destroy)(jb_transfer_t *job); /* free the structure that holds job */
 } jb_transfer_ops_t;
 
 /* First member of the owner's structure. */
@@ -35,11 +40,12 @@ struct jb_transfer {
   jb_cond_t changed;
   unsigned refs; /* the caller and the worker */
   jb_transfer_thread_t *thread;
-  bool go, stop, done, gave_up;
-  uint64_t started_ms;       /* set by jb_transfer_watch, which lets the transfer begin */
-  uint64_t deadline;         /* set by jb_transfer_start: that of its watch */
-  bool connected;            /* set by the owner; ends the connection limit */
-  uint64_t last_activity_ms; /* set by the owner; 0 keeps the idle limit off */
+  bool go, stop, publish;              /* set by the caller */
+  bool began, running, complete, done; /* set by the worker */
+  uint64_t started_ms;                 /* of a transfer that began */
+  uint64_t deadline;                   /* set by jb_transfer_start: that of its watch */
+  bool connected;                      /* set by the owner; ends the connection limit */
+  uint64_t last_activity_ms;           /* set by the owner; 0 keeps the idle limit off */
   CURLcode code;
   long reply; /* last HTTP or SMTP status */
   long proxy; /* last proxy answer to CONNECT, or 0 */
@@ -58,8 +64,8 @@ void jb_transfer_release(jb_transfer_t *job);
 typedef struct {
   uint64_t deadline;           /* jb_monotonic_ms value; UINT64_MAX for none */
   uint32_t connect_timeout_ms; /* from job->started_ms until job->connected */
-  uint32_t idle_timeout_ms;
-  jb_cancel_fn canceled; /* may be NULL */
+  uint32_t idle_timeout_ms;    /* while the transfer runs */
+  jb_cancel_fn canceled;       /* may be NULL */
   void *context;
   void (*report)(void *context); /* after each wait, on the calling thread; may be NULL */
   void *report_context;
@@ -76,13 +82,13 @@ const char *jb_transfer_problem(hal_status_t status);
 typedef struct {
   hal_status_t status;  /* HAL_OK, HAL_ECANCELED or HAL_ETIMEOUT: what ended the wait */
   bool within_deadline; /* the timeout came before the deadline of the whole call */
-  bool began;           /* the worker was allowed to transfer */
+  bool began;           /* so did a transfer */
 } jb_transfer_stop_t;
 
-/* Let the worker transfer unless the call has ended by now. Then wait for it on
- * the calling thread, poll cancellation and enforce the limits. A stop request gives the worker a
- * short grace. True when it is done, false when it was abandoned; stop tells whether and why it was
- * asked to stop. */
+/* Let the worker go on unless the call has ended by now. Then wait for it on the
+ * calling thread, poll cancellation and enforce the limits. A stop request gives
+ * the worker a short grace. True when it is done, false when it was abandoned;
+ * stop tells whether and why it was asked to stop. */
 bool jb_transfer_watch(jb_transfer_t *job, const jb_transfer_watch_t *watch,
                        jb_transfer_stop_t *stop);
 /* Wait until no worker thread is left, also of abandoned transfers. */

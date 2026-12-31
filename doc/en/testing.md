@@ -6,10 +6,10 @@ corpora stay below `.build/gate`; the `clean` stage replaces only its own copy.
 
 | Stage | Checks |
 | --- | --- |
-| `host` | GCC Release/LTO, UTF-8/JSON/numeric/writer/literal, byte-order/SHA-256 and container tests, filesystem operations, C++17, independent shortest-format checks, compiled C/C++ literals and examples, ABI rejection probes, C and C++ consumers of the installed package. |
+| `host` | GCC Release/LTO, UTF-8/JSON/numeric/writer/literal, byte-order/SHA-256, container, HTTP server and socket tests, filesystem operations, C++17, independent shortest-format checks, compiled C/C++ literals and examples, ABI rejection probes, C and C++ consumers of the installed package. |
 | `sanitizers` | Clang ASan, UBSan and LeakSanitizer over library and executables. |
 | `memcheck` | Valgrind over the actual test executables, literal probes and examples. |
-| `fuzz` | Separate seeded libFuzzer runs for parser/UTF-8, exact numbers/literals and writer operations; each has a bounded run count. |
+| `fuzz` | Separate seeded libFuzzer runs for parser/UTF-8, exact numbers/literals, writer operations, HTTP requests and file uploads; each has a bounded run count. |
 | `freestanding` | Compile and archive each profile from `scripts/freestanding.sh`, then link an analysis probe. Collect sizes/stack usage and reject heap symbols in owned objects and the complete linked probe. Run the ABI rejection probes with the compilers and flags of each profile, because some packing faults change only 32-bit layouts. |
 | `comparison` | Run the pinned coreJSON/yyjson comparison with instrumented upstream sources and the production parser. |
 | `clean` | First configure/build/test from a source copy with spaces and no build state, then an incremental build, all with the oldest supported CMake (`third_party/cmake_minimum_version.conf`); every `cmake_minimum_required` must declare that version. |
@@ -53,6 +53,9 @@ The tests contain independent byte and grammar vectors, decoded duplicate
 names, exact raw numeric spellings, capacity boundaries, unchanged outputs,
 deep nesting and scratch reuse. They are independent of Python and SDKs.
 Fuzzing also checks token ranges, parent/sibling relations and decoded UTF-8.
+The HTTP fuzzers deliver every request whole and in pieces and expect the same
+answer, made of one complete message. For uploads they also check the path and
+the bytes passed to the storage.
 This bounded run is a smoke check, not proof of exhaustive fuzz coverage.
 
 Prepare the pinned dependencies, then run the complete Linux gate:
@@ -177,6 +180,19 @@ another process of its group stops a descendant in its own process group, and
 a tree that ignores SIGINT is killed when its timeout ends the grace period
 early. These cases run
 through the existing host, sanitizer, memcheck and Windows configurations.
+
+## Socket tests
+
+`test_socket` and `test_http_loopback` use real sockets of the loopback
+interface and contact no other computer. The IPv6 cases need `::1` and are
+reported as ignored on a system without it. On Linux `test_socket` also holds
+back connections and injects errors through `--wrap` of the system calls.
+
+`test_http_loopback` runs the HTTP server on a port: a request that arrives byte
+by byte, an answer read slowly, clients that leave during the request or the
+answer, more clients than places, a port in use, a restart on the same port and
+every timeout. The test moves the clock of the server, so it does not wait for
+these timeouts.
 
 ## Archive tests
 
