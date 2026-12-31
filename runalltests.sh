@@ -243,6 +243,8 @@ fuzz() {
     [[ "$jb_fuzzer" != http_* ]] || jb_seeds+="/${jb_fuzzer}"
     mkdir -p "${JB_GATE}/fuzz/${jb_fuzzer}/corpus" "${JB_GATE}/fuzz/${jb_fuzzer}/artifacts"
     find "$jb_seeds" -maxdepth 1 -type f -exec cp -t "${JB_GATE}/fuzz/${jb_fuzzer}/corpus/" {} +
+    # The commit hook keeps the seeds in LF, while HTTP lines end with CRLF.
+    [[ "$jb_fuzzer" != http_* ]] || sed -i 's/$/\r/' "${JB_GATE}/fuzz/${jb_fuzzer}/corpus/"*.http
     ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
       "${JB_GATE}/fuzz/fuzz_${jb_fuzzer}" "${JB_GATE}/fuzz/${jb_fuzzer}/corpus" \
         -runs=100000 -seed=8259 -max_len=4096 -timeout=3 \
