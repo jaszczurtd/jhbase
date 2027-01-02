@@ -43,9 +43,10 @@ Projekt nadrzędny, który dołącza jhbase przez `add_subdirectory`, buduje
 bibliotekę tylko wtedy, gdy linkuje `jb::base`, i nie rejestruje testów jhbase.
 Jego instalacja zapisuje same nagłówki statusów (`abi.h`, `array.h`,
 `endian.h`, `sha256.h`, `status.h`), nagłówki [serwera HTTP](http_server.md)
-(`net.h`, `transport.h`, `http_server.h`, `http_files.h`) i pakiet
-`jb::status`; `JHBASE_INSTALL_LIBRARY=ON` dokłada bibliotekę i pozostałe
-nagłówki. Kod SHA-256 i HTTP dostarcza wtedy archiwum projektu nadrzędnego.
+i [serwera WebSocket](websocket.md) (`net.h`, `transport.h`, `http_server.h`,
+`http_files.h`, `websocket.h`) oraz pakiet `jb::status`;
+`JHBASE_INSTALL_LIBRARY=ON` dokłada bibliotekę i pozostałe nagłówki. Kod
+SHA-256, HTTP i WebSocket dostarcza wtedy archiwum projektu nadrzędnego.
 
 ## Opcjonalne Unicode
 

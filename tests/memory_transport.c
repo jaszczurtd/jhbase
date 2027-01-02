@@ -24,9 +24,14 @@ static hal_status_t accept_connection(void *context, void **out_connection,
 
 static memory_connection_t *open_connection(void *pointer) {
   memory_connection_t *connection = (memory_connection_t *)pointer;
-  if (!connection->open)
+  if (!connection->open || connection->failed)
     abort();
   return connection;
+}
+
+static hal_status_t fail(memory_connection_t *connection, hal_status_t status) {
+  connection->failed = status != HAL_EAGAIN;
+  return status;
 }
 
 static hal_status_t receive_bytes(void *context, void *pointer, void *buffer, size_t capacity,
@@ -38,7 +43,7 @@ static hal_status_t receive_bytes(void *context, void *pointer, void *buffer, si
   const size_t waiting = connection->received_length - connection->received_read;
   const size_t length = waiting < capacity ? waiting : capacity;
   if (connection->receive_status != HAL_OK)
-    return connection->receive_status;
+    return fail(connection, connection->receive_status);
   if (length == 0u)
     return connection->receives_nothing ? HAL_OK : HAL_EAGAIN;
   memcpy(buffer, connection->received + connection->received_read, length);
@@ -54,7 +59,7 @@ static hal_status_t send_bytes(void *context, void *pointer, const void *data, s
   if (length == 0u || *out_sent != 0u)
     abort();
   if (connection->send_status != HAL_OK)
-    return connection->send_status;
+    return fail(connection, connection->send_status);
   if (connection->send_capacity == 0u)
     return HAL_EAGAIN;
   const size_t taken = length < connection->send_capacity ? length : connection->send_capacity;
@@ -69,13 +74,18 @@ static hal_status_t send_bytes(void *context, void *pointer, const void *data, s
 }
 
 static bool is_connected(void *context, void *pointer) {
-  (void)context;
-  return open_connection(pointer)->connected;
+  memory_connection_t *connection = open_connection(pointer);
+  ((memory_network_t *)context)->now_ms += connection->first_check_delay_ms;
+  connection->first_check_delay_ms = 0u;
+  return connection->connected || connection->received_read < connection->received_length;
 }
 
 static void close_connection(void *context, void *pointer) {
   (void)context;
-  open_connection(pointer)->open = false;
+  memory_connection_t *connection = (memory_connection_t *)pointer;
+  if (!connection->open)
+    abort();
+  connection->open = false;
 }
 
 static uint32_t read_clock(void *context) { return ((const memory_network_t *)context)->now_ms; }

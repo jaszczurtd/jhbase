@@ -117,6 +117,7 @@ typedef struct {
   char *requests;
   char *responses;
   bool polling;
+  bool closed;
 } jb_http_server_t;
 
 JB_STATIC_ASSERT(JB_ALIGNOF(jb_http_request_t) == JB_ALIGNOF(void *) &&
@@ -207,14 +208,18 @@ void jb_http_server_clear_routes(jb_http_server_t *server);
 
 /** Accept clients, read requests, call handlers and send answers, as far as
  * this is possible without waiting. A client gets at most one receive and one
- * send per call. A call takes at most max_clients + 1 new connections. One that
- * has ended before is closed and takes no client slot. When every slot is
- * taken, the next connection is refused by closing it at once, one per call.
+ * send per call. A call serves the connected clients first and then takes at
+ * most max_clients + 1 new connections, also into slots that have just become
+ * free. One that has ended before is closed and takes no client slot. When every
+ * slot is taken, the next connection is refused by closing it at once, one per
+ * call.
  * @param server Started server; NULL and a call from a handler are ignored.
  */
 void jb_http_server_poll(jb_http_server_t *server);
 
-/** Close all connections and drop unsent answers. The routes stay.
+/** Close all connections and drop unsent answers. The routes stay. From
+ * a handler it also stops the running poll from accepting connections, so the
+ * handler may close the listener next.
  * @param server Started server; NULL is ignored.
  */
 void jb_http_server_close_clients(jb_http_server_t *server);

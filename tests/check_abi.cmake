@@ -3,7 +3,7 @@
 file(MAKE_DIRECTORY "${JB_WORK}")
 set(includes "#include \"jb/json.h\"\n#include \"jb/utf8.h\"\n#include \"jb/json_number.h\"\n#include \"jb/json_writer.h\"\n#include \"jb/literal.h\"\n")
 string(APPEND includes "#include \"jb/file.h\"\n#include \"jb/process.h\"\n#include \"jb/json_tree.h\"\n")
-string(APPEND includes "#include \"jb/endian.h\"\n#include \"jb/sha256.h\"\n#include \"jb/http_files.h\"\n#include \"jb/socket.h\"\n")
+string(APPEND includes "#include \"jb/endian.h\"\n#include \"jb/sha256.h\"\n#include \"jb/http_files.h\"\n#include \"jb/websocket.h\"\n#include \"jb/socket.h\"\n")
 string(APPEND includes "#include \"jb/allocator.h\"\n#include \"jb/string.h\"\n#include \"jb/vector.h\"\n#include \"jb/map.h\"\n#include \"jb/filesystem.h\"\n")
 # jb/thread.h holds native lock objects, so only a host compiler can read it.
 if("${JB_FLAGS}" STREQUAL "")
@@ -84,6 +84,9 @@ foreach(language C CXX)
         FALSE "${language}")
   probe("pack_socket_${language}"
         "#include \"jb/net.h\"\n#pragma pack(push, 1)\n#include \"jb/socket.h\"\n#pragma pack(pop)\n"
+        FALSE "${language}")
+  probe("pack_websocket_${language}"
+        "#include \"jb/transport.h\"\n#pragma pack(push, 1)\n#include \"jb/websocket.h\"\n#pragma pack(pop)\n"
         FALSE "${language}")
   probe("pack_http_server_${language}"
         "#include \"jb/transport.h\"\n#pragma pack(push, 1)\n#include \"jb/http_server.h\"\n#pragma pack(pop)\n"

@@ -63,6 +63,12 @@ static inline jb_http_span_t jb_http_trim_right(jb_http_span_t span) {
   return span;
 }
 
+static inline jb_http_span_t jb_http_trim(jb_http_span_t span) {
+  while (span.length > 0u && jb_http_is_blank(span.data[0]))
+    span = jb_http_skip(span, 1u);
+  return jb_http_trim_right(span);
+}
+
 /* Offset of the first text in a span, or the span length. */
 static inline size_t jb_http_find(jb_http_span_t span, const char *text, size_t text_length) {
   for (size_t at = 0u; span.length - at >= text_length; ++at) {
@@ -70,6 +76,18 @@ static inline size_t jb_http_find(jb_http_span_t span, const char *text, size_t 
       return at;
   }
   return span.length;
+}
+
+/* Tell whether there is a NUL, or a CR or LF that does not end a line. Another
+ * reader could see other headers there (RFC 9110 5.5, RFC 9112 2.2). */
+static inline bool jb_http_has_forbidden_byte(const char *head, size_t length) {
+  for (size_t i = 0u; i < length; ++i) {
+    if (head[i] == '\r' && i + 1u < length && head[i + 1u] == '\n')
+      ++i;
+    else if (head[i] == '\r' || head[i] == '\n' || head[i] == '\0')
+      return true;
+  }
+  return false;
 }
 
 /* Take the next line of a header block, whose last line has no CR LF. */
@@ -93,10 +111,52 @@ static inline bool jb_http_split_header(jb_http_span_t line, jb_http_span_t *nam
     return false;
   const jb_http_span_t before = {line.data, colon};
   *name = jb_http_trim_right(before);
-  *value = jb_http_trim_right(jb_http_skip(line, colon + 1u));
-  while (value->length > 0u && jb_http_is_blank(value->data[0]))
-    *value = jb_http_skip(*value, 1u);
+  *value = jb_http_trim(jb_http_skip(line, colon + 1u));
   return true;
+}
+
+static inline bool jb_http_is_header_name(jb_http_span_t name) {
+  for (size_t i = 0u; i < name.length; ++i) {
+    if (name.data[i] <= ' ' || name.data[i] > '~' || name.data[i] == ':')
+      return false;
+  }
+  return name.length != 0u;
+}
+
+/* Split a line that starts with a header name and a colon right behind it.
+ * Programs read any other line in different ways (RFC 9112 5.1 and 5.2). */
+static inline bool jb_http_read_header(jb_http_span_t line, jb_http_span_t *name,
+                                       jb_http_span_t *value) {
+  return jb_http_split_header(line, name, value) && jb_http_is_header_name(*name) &&
+         line.data[name->length] == ':';
+}
+
+static inline bool jb_http_expired(uint32_t now, uint32_t since, uint32_t timeout) {
+  return timeout != 0u && (uint32_t)(now - since) >= timeout;
+}
+
+static inline bool jb_http_late(uint32_t now, uint32_t start, uint32_t last, bool begun,
+                                uint32_t total, uint32_t first, uint32_t idle) {
+  return jb_http_expired(now, start, total) ||
+         jb_http_expired(now, begun ? last : start, begun ? idle : first);
+}
+
+/* Bound work even if clients keep leaving before accept. */
+static inline void *jb_http_accept_live(const jb_transport_t *transport, void *context,
+                                        size_t *budget, jb_net_endpoint_t *remote,
+                                        uint32_t *accepted_ms) {
+  while (*budget != 0u) {
+    --*budget;
+    void *connection = NULL;
+    memset(remote, 0, sizeof(*remote));
+    if (transport->accept(context, &connection, remote) != HAL_OK || connection == NULL)
+      return NULL;
+    *accepted_ms = transport->now_ms(context);
+    if (transport->is_connected(context, connection))
+      return connection;
+    transport->close(context, connection);
+  }
+  return NULL;
 }
 
 #endif

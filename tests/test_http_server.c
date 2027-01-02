@@ -141,7 +141,7 @@ static void test_post_route_exposes_the_request(void) {
                                                  &handler_calls));
   const memory_connection_t *client =
       exchange("POST /api?mode=test HTTP/1.1\r\nHost: unit\r\nContent-Type: application/json\r\n"
-               "X-Unit: yes\r\nContent-Length: 7\r\n\r\npayload");
+               "X-Unit: yes\r\nx-unit: no\r\nContent-Length: 7\r\n\r\npayload");
   TEST_ASSERT_EQUAL(JB_HTTP_METHOD_POST, seen.method);
   TEST_ASSERT_EQUAL_STRING("/api", seen_path);
   TEST_ASSERT_EQUAL_STRING("mode=test", seen_query);
@@ -172,8 +172,7 @@ static void test_body_is_binary_and_may_arrive_in_pieces(void) {
 
 static void test_request_headers_are_trimmed_and_limited(void) {
   route(JB_HTTP_METHOD_GET, "/h", record);
-  exchange("GET /h HTTP/1.1\r\nA : \t one two\t \r\nEmpty:\r\n Folded: x\r\n:none\r\n"
-           "B\xc3: y\r\nSpace d: z\r\nLast:1:2\r\n\r\n");
+  exchange("GET /h HTTP/1.1\r\nA: \t one two\t \r\nEmpty:\r\nLast:1:2\r\n\r\n");
   TEST_ASSERT_EQUAL_STRING("A=one two;Empty=;Last=1:2;", seen_headers);
   exchange("GET /h HTTP/1.1\r\n1:a\r\n2:b\r\n3:c\r\n4:d\r\n5:e\r\n6:f\r\n7:g\r\n8:h\r\n9:i\r\n"
            "10:j\r\n11:k\r\n12:l\r\n13:m\r\n\r\n");
@@ -181,6 +180,13 @@ static void test_request_headers_are_trimmed_and_limited(void) {
   exchange("GET /h HTTP/1.1\r\n\r\n");
   TEST_ASSERT_EQUAL_UINT(3u, handler_calls);
   TEST_ASSERT_EQUAL_size_t(0u, seen.header_count);
+}
+
+static void test_body_may_have_any_line_breaks(void) {
+  route(JB_HTTP_METHOD_POST, "/h", record);
+  exchange("POST /h HTTP/1.1\r\nContent-Length: 2\r\n\r\n\n\r");
+  TEST_ASSERT_EQUAL_STRING("\n\r", seen_body);
+  TEST_ASSERT_EQUAL_UINT(1u, handler_calls);
 }
 
 static void test_methods_without_a_body_in_the_answer(void) {
@@ -224,8 +230,10 @@ static void test_errors_for_head_have_no_body(void) {
       {"HEA / HTTP/1.1\r\n\r\n", bad, "Bad Request\n", true},
       {"HEAD / HTTP/1.1\r\nContent-Length: 999\r\n\r\n", large, "Payload Too Large\n", false},
       {"GET /HEAD HTTP/1.1\r\nContent-Length: 999\r\n\r\n", large, "Payload Too Large\n", true}};
-  for (size_t i = 0u; i < COUNTOF(cases); ++i)
+  for (size_t i = 0u; i < COUNTOF(cases); ++i) {
+    memory_network_reset(&network);
     expect_error(exchange(cases[i].request), cases[i].status, cases[i].text, cases[i].with_body);
+  }
 
   memory_network_reset(&network);
   static char request[REQUEST + 1u] = "HEAD /";
@@ -281,6 +289,20 @@ static void test_malformed_requests_get_400(void) {
       "BREW / HTTP/1.1\r\n\r\n",
       "get / HTTP/1.1\r\n\r\n",
       "GET / HTTP/1.1\r\nno colon\r\n\r\n",
+      "GET / HTTP/1.1\r\nA: b\nc\r\n\r\n",
+      "GET / HTTP/1.1\r\nA: b\rc\r\n\r\n",
+      "GET / HTTP/1.1\r\nA: b\r\r\n\r\n",
+      "GET / HTTP/1.1\nA: b\r\n\r\n",
+      "POST / HTTP/1.1\r\nA: b\nContent-Length: 1\r\n\r\nx",
+      "POST / HTTP/1.1\r\nContent-Length: 1\n\r\n\r\nx",
+      "POST / HTTP/1.1\r\nContent-Length\n: 1\r\n\r\nx",
+      "GET / HTTP/1.1\r\nA : b\r\n\r\n",
+      "GET / HTTP/1.1\r\nA: b\r\n Folded: c\r\n\r\n",
+      "GET / HTTP/1.1\r\n:none\r\n\r\n",
+      "GET / HTTP/1.1\r\nB\xc3: c\r\n\r\n",
+      "GET / HTTP/1.1\r\nA b: c\r\n\r\n",
+      "POST / HTTP/1.1\r\nContent-Length : 1\r\n\r\nx",
+      "POST / HTTP/1.1\r\nContent-Length: 1\r\n\tx: y\r\n\r\nx",
       "POST / HTTP/1.1\r\nContent-Length: 1x\r\n\r\nx",
       "POST / HTTP/1.1\r\nContent-Length: -1\r\n\r\nx",
       "POST / HTTP/1.1\r\nContent-Length:\r\n\r\nx",
@@ -296,6 +318,23 @@ static void test_malformed_requests_get_400(void) {
     TEST_ASSERT_EQUAL_STRING("HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain\r\n"
                              "Content-Length: 12\r\nConnection: close\r\n\r\nBad Request\n",
                              exchange(requests[i])->sent);
+  }
+  TEST_ASSERT_EQUAL_UINT(0u, handler_calls);
+}
+
+static void test_nul_in_the_head_gets_400(void) {
+  static const char *const requests[] = {"GET /hello HTTP/1.1#\r\n\r\n",
+                                         "GET /hello HTTP/1.1\r\nA: #\r\n\r\n"};
+  route(JB_HTTP_METHOD_GET, "/hello", hello);
+  for (size_t i = 0u; i < COUNTOF(requests); ++i) {
+    char request[64];
+    const size_t length = strlen(requests[i]);
+    memcpy(request, requests[i], length);
+    request[strcspn(requests[i], "#")] = '\0';
+    const memory_connection_t *client = memory_connect(&network, request, length);
+    jb_http_server_poll(&server);
+    TEST_ASSERT_EQUAL_STRING_LEN("HTTP/1.1 400 Bad Request\r\n", client->sent, 26u);
+    TEST_ASSERT_FALSE(client->open);
   }
   TEST_ASSERT_EQUAL_UINT(0u, handler_calls);
 }
@@ -734,6 +773,39 @@ static void test_ended_connections_take_no_place(void) {
   }
 }
 
+static void test_client_that_just_left_makes_room_for_the_next(void) {
+  route(JB_HTTP_METHOD_GET, "/hello", hello);
+  memory_connection_t *answered = blocked_answer(GET_HELLO);
+  memory_connection_t *left = exchange("GET /");
+  TEST_ASSERT_TRUE(left->open);
+  left->connected = false;
+  TEST_ASSERT_EQUAL_STRING(HELLO_ANSWER, exchange(GET_HELLO)->sent);
+  TEST_ASSERT_FALSE(left->open);
+  left = exchange("GET /");
+  TEST_ASSERT_TRUE(left->open);
+  answered->send_capacity = SIZE_MAX;
+  TEST_ASSERT_EQUAL_STRING(HELLO_ANSWER, exchange(GET_HELLO)->sent);
+  TEST_ASSERT_TRUE(left->open);
+  TEST_ASSERT_EQUAL_UINT(3u, handler_calls);
+}
+
+static void test_client_that_ended_behind_its_bytes_makes_room(void) {
+  route(JB_HTTP_METHOD_GET, "/hello", hello);
+  memory_connection_t *left[CLIENTS];
+  for (size_t i = 0u; i < COUNTOF(left); ++i)
+    left[i] = exchange("GET /");
+  for (size_t i = 0u; i < COUNTOF(left); ++i) {
+    memory_client_sends(left[i], "hello", 5u);
+    left[i]->connected = false;
+  }
+  TEST_ASSERT_EQUAL_STRING(HELLO_ANSWER, exchange(GET_HELLO)->sent);
+  for (size_t i = 0u; i < COUNTOF(left); ++i) {
+    TEST_ASSERT_FALSE(left[i]->open);
+    TEST_ASSERT_EQUAL_size_t(0u, left[i]->sent_length);
+  }
+  TEST_ASSERT_EQUAL_UINT(1u, handler_calls);
+}
+
 static void test_poll_takes_a_limited_number_of_connections(void) {
   route(JB_HTTP_METHOD_GET, "/hello", hello);
   const memory_connection_t *last = NULL;
@@ -813,6 +885,7 @@ static void test_handler_may_poll_and_close_clients(void) {
   TEST_ASSERT_EQUAL_size_t(0u, client->sent_length);
   TEST_ASSERT_FALSE(client->open);
   TEST_ASSERT_FALSE(waiting->open);
+  TEST_ASSERT_TRUE(network.connections[network.used - 1u].pending);
   TEST_ASSERT_EQUAL_UINT(2u, handler_calls);
 }
 
@@ -822,6 +895,14 @@ static void expect_timeout(memory_connection_t *client, uint32_t wait) {
   TEST_ASSERT_TRUE(client->open);
   TEST_ASSERT_EQUAL_size_t(0u, client->sent_length);
   ++network.now_ms;
+  jb_http_server_poll(&server);
+  expect_error(client, "408 Request Timeout", "Request Timeout\n", true);
+}
+
+static void test_deadline_includes_check_after_accept(void) {
+  network.now_ms = UINT32_MAX - 100u;
+  memory_connection_t *client = memory_connect(&network, GET_HELLO, sizeof(GET_HELLO) - 1u);
+  client->first_check_delay_ms = FIRST_BYTE_MS;
   jb_http_server_poll(&server);
   expect_error(client, "408 Request Timeout", "Request Timeout\n", true);
 }
@@ -1080,11 +1161,13 @@ int main(void) {
   RUN_TEST(test_post_route_exposes_the_request);
   RUN_TEST(test_body_is_binary_and_may_arrive_in_pieces);
   RUN_TEST(test_request_headers_are_trimmed_and_limited);
+  RUN_TEST(test_body_may_have_any_line_breaks);
   RUN_TEST(test_methods_without_a_body_in_the_answer);
   RUN_TEST(test_errors_for_head_have_no_body);
   RUN_TEST(test_unknown_route_gets_404);
   RUN_TEST(test_every_method_has_a_name_and_a_route);
   RUN_TEST(test_malformed_requests_get_400);
+  RUN_TEST(test_nul_in_the_head_gets_400);
   RUN_TEST(test_request_limit_is_exact);
   RUN_TEST(test_bytes_behind_a_request_are_ignored);
   RUN_TEST(test_longest_request_stays_in_its_buffer);
@@ -1103,10 +1186,13 @@ int main(void) {
   RUN_TEST(test_blocked_client_does_not_delay_another);
   RUN_TEST(test_busy_server_refuses_one_connection_per_poll);
   RUN_TEST(test_ended_connections_take_no_place);
+  RUN_TEST(test_client_that_just_left_makes_room_for_the_next);
+  RUN_TEST(test_client_that_ended_behind_its_bytes_makes_room);
   RUN_TEST(test_poll_takes_a_limited_number_of_connections);
   RUN_TEST(test_transport_failures_release_the_client);
   RUN_TEST(test_close_clients_drops_answers_and_keeps_routes);
   RUN_TEST(test_handler_may_poll_and_close_clients);
+  RUN_TEST(test_deadline_includes_check_after_accept);
   RUN_TEST(test_silent_and_slow_clients_time_out);
   RUN_TEST(test_request_completed_after_a_limit_gets_408);
   RUN_TEST(test_late_byte_does_not_extend_the_limit);

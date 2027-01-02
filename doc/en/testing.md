@@ -6,10 +6,10 @@ corpora stay below `.build/gate`; the `clean` stage replaces only its own copy.
 
 | Stage | Checks |
 | --- | --- |
-| `host` | GCC Release/LTO, UTF-8/JSON/numeric/writer/literal, byte-order/SHA-256, container, HTTP server and socket tests, filesystem operations, C++17, independent shortest-format checks, compiled C/C++ literals and examples, ABI rejection probes, C and C++ consumers of the installed package. |
+| `host` | GCC Release/LTO, UTF-8/JSON/numeric/writer/literal, byte-order/SHA-256, container, HTTP server, WebSocket and socket tests, filesystem operations, C++17, independent shortest-format checks, compiled C/C++ literals and examples, ABI rejection probes, C and C++ consumers of the installed package. |
 | `sanitizers` | Clang ASan, UBSan and LeakSanitizer over library and executables. |
 | `memcheck` | Valgrind over the actual test executables, literal probes and examples. |
-| `fuzz` | Separate seeded libFuzzer runs for parser/UTF-8, exact numbers/literals, writer operations, HTTP requests and file uploads; each has a bounded run count. |
+| `fuzz` | Separate seeded libFuzzer runs for parser/UTF-8, exact numbers/literals, writer operations, HTTP requests, file uploads and WebSocket frames; each has a bounded run count. |
 | `freestanding` | Compile and archive each profile from `scripts/freestanding.sh`, then link an analysis probe. Collect sizes/stack usage and reject heap symbols in owned objects and the complete linked probe. Run the ABI rejection probes with the compilers and flags of each profile, because some packing faults change only 32-bit layouts. |
 | `comparison` | Run the pinned coreJSON/yyjson comparison with instrumented upstream sources and the production parser. |
 | `clean` | First configure/build/test from a source copy with spaces and no build state, then an incremental build, all with the oldest supported CMake (`third_party/cmake_minimum_version.conf`); every `cmake_minimum_required` must declare that version. |
@@ -56,6 +56,8 @@ Fuzzing also checks token ranges, parent/sibling relations and decoded UTF-8.
 The HTTP fuzzers deliver every request whole and in pieces and expect the same
 answer, made of one complete message. For uploads they also check the path and
 the bytes passed to the storage.
+The WebSocket fuzzer uses each input twice. It feeds the bytes to an open
+connection as frames and to a new connection as an Upgrade request.
 This bounded run is a smoke check, not proof of exhaustive fuzz coverage.
 
 Prepare the pinned dependencies, then run the complete Linux gate:

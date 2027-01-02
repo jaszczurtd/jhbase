@@ -13,14 +13,16 @@ typedef struct {
   size_t received_read;
   char sent[MEMORY_BYTES + 1u]; /* Bytes the server sent, with a NUL. */
   size_t sent_length;
-  size_t send_capacity;  /* Bytes the client still takes. */
-  size_t receive_excess; /* Added to the length a receive reports. */
-  size_t send_excess;    /* Added to the length a send reports. */
+  size_t send_capacity;          /* Bytes the client still takes. */
+  size_t receive_excess;         /* Added to the length a receive reports. */
+  size_t send_excess;            /* Added to the length a send reports. */
+  uint32_t first_check_delay_ms; /* Time spent checking the newly accepted connection. */
   hal_status_t receive_status;
   hal_status_t send_status;
   bool receives_nothing; /* A receive without bytes succeeds. */
   bool pending;
   bool open;
+  bool failed; /* A call reported an error, so the server may only close. */
   bool connected;
   jb_net_endpoint_t remote;
 } memory_connection_t;

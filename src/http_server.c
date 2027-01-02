@@ -6,10 +6,6 @@ typedef enum { REQUEST_PENDING, REQUEST_COMPLETE, REQUEST_BAD, REQUEST_TOO_LARGE
 static const char head_end[] = "\r\nConnection: close\r\n\r\n";
 static const char bad_request[] = "Bad Request";
 
-static bool expired(uint32_t now, uint32_t since, uint32_t timeout) {
-  return timeout != 0u && (uint32_t)(now - since) >= timeout;
-}
-
 static uint32_t now_ms(const jb_http_server_t *server) {
   return server->config->transport->now_ms(server->config->transport_context);
 }
@@ -176,6 +172,7 @@ static void close_client(const jb_http_server_t *server, jb_http_client_t *clien
 void jb_http_server_close_clients(jb_http_server_t *server) {
   if (server == NULL)
     return;
+  server->closed = true;
   for (size_t i = 0u; i < server->config->max_clients; ++i)
     close_client(server, &server->clients[i]);
 }
@@ -249,14 +246,6 @@ hal_status_t jb_http_response_set_content_type(jb_http_response_t *response,
   return apply_if_fits(response, &changed);
 }
 
-static bool is_header_name(jb_http_span_t name) {
-  for (size_t i = 0u; i < name.length; ++i) {
-    if (name.data[i] <= ' ' || name.data[i] > '~' || name.data[i] == ':')
-      return false;
-  }
-  return name.length != 0u;
-}
-
 /* A second line of these would change how the client reads the answer. */
 static bool is_written_by_server(jb_http_span_t name) {
   static const char *const names[] = {"Content-Type", "Content-Length", "Transfer-Encoding",
@@ -289,7 +278,7 @@ hal_status_t jb_http_response_set_header(jb_http_response_t *response, const cha
   if (response == NULL || name == NULL || !is_single_line(value))
     return HAL_EINVAL;
   const jb_http_span_t name_span = {name, strlen(name)};
-  if (!is_header_name(name_span) || is_written_by_server(name_span))
+  if (!jb_http_is_header_name(name_span) || is_written_by_server(name_span))
     return HAL_EINVAL;
   size_t old_length;
   const size_t at = find_header_line(response, name, &old_length);
@@ -332,8 +321,8 @@ hal_status_t jb_http_response_write_str(jb_http_response_t *response, const char
 static void send_response(const jb_http_server_t *server, jb_http_client_t *client) {
   const jb_http_server_config_t *config = server->config;
   const uint32_t now = now_ms(server);
-  if (expired(now, client->started_ms, config->response_timeout_ms) ||
-      expired(now, client->last_activity_ms, config->idle_timeout_ms)) {
+  if (jb_http_expired(now, client->started_ms, config->response_timeout_ms) ||
+      jb_http_expired(now, client->last_activity_ms, config->idle_timeout_ms)) {
     close_client(server, client);
     return;
   }
@@ -418,7 +407,7 @@ static request_state_t parse_framing(jb_http_span_t headers, size_t *out_body_le
   bool length_seen = false;
   *out_body_length = 0u;
   while (jb_http_next_line(&headers, &line)) {
-    if (!jb_http_split_header(line, &name, &value) || jb_http_equals(name, "Transfer-Encoding"))
+    if (!jb_http_read_header(line, &name, &value) || jb_http_equals(name, "Transfer-Encoding"))
       return REQUEST_BAD;
     if (!jb_http_equals(name, "Content-Length"))
       continue;
@@ -443,11 +432,14 @@ typedef struct {
  * so the result does not depend on how the bytes arrive. */
 static request_state_t examine_request(const char *request, size_t length, size_t max_request,
                                        request_parts_t *parts) {
-  const char *end = strstr(request, "\r\n\r\n");
-  if (end == NULL)
+  const jb_http_span_t received = {request, length};
+  const size_t end = jb_http_find(received, "\r\n\r\n", 4u);
+  if (end == length)
     return length < max_request ? REQUEST_PENDING : REQUEST_TOO_LARGE;
-  parts->line_length = (size_t)(strstr(request, "\r\n") - request);
-  parts->head_length = (size_t)(end - request) + 4u;
+  parts->line_length = jb_http_find(received, "\r\n", 2u);
+  parts->head_length = end + 4u;
+  if (jb_http_has_forbidden_byte(request, parts->head_length))
+    return REQUEST_BAD;
   const size_t headers_start = parts->line_length + 2u;
   jb_http_span_t headers = {request + headers_start, 0u};
   if (parts->head_length > headers_start + 2u)
@@ -483,9 +475,8 @@ static char *cut(char *text, char separator) {
 static size_t parse_headers(char *text, size_t length, jb_http_header_t *headers, size_t capacity) {
   jb_http_span_t rest = {text, length}, line, name, value;
   size_t count = 0u;
-  while (count < capacity && jb_http_next_line(&rest, &line)) {
-    if (!jb_http_split_header(line, &name, &value) || !is_header_name(name))
-      continue;
+  while (count < capacity && jb_http_next_line(&rest, &line) &&
+         jb_http_read_header(line, &name, &value)) {
     text[(size_t)(name.data - text) + name.length] = '\0';
     text[(size_t)(value.data - text) + value.length] = '\0';
     headers[count].name = name.data;
@@ -576,10 +567,9 @@ static bool receive_request(const jb_http_server_t *server, jb_http_client_t *cl
 static bool request_expired(const jb_http_server_t *server, const jb_http_client_t *client) {
   const jb_http_server_config_t *config = server->config;
   const uint32_t now = now_ms(server);
-  return expired(now, client->started_ms, config->request_timeout_ms) ||
-         (client->request_length == 0u
-              ? expired(now, client->started_ms, config->first_byte_timeout_ms)
-              : expired(now, client->last_activity_ms, config->idle_timeout_ms));
+  return jb_http_late(now, client->started_ms, client->last_activity_ms,
+                      client->request_length != 0u, config->request_timeout_ms,
+                      config->first_byte_timeout_ms, config->idle_timeout_ms);
 }
 
 static void poll_client(jb_http_server_t *server, jb_http_client_t *client) {
@@ -587,10 +577,6 @@ static void poll_client(jb_http_server_t *server, jb_http_client_t *client) {
   /* A client may end its side after the request and still wait for the answer. */
   if (client->response_length > 0u) {
     send_response(server, client);
-    return;
-  }
-  if (!config->transport->is_connected(config->transport_context, client->connection)) {
-    close_client(server, client);
     return;
   }
   /* Bytes that come after a limit neither extend it nor complete the request.
@@ -616,6 +602,9 @@ static void poll_client(jb_http_server_t *server, jb_http_client_t *client) {
     answer_with_error(server, client, 413u, "Payload Too Large");
     break;
   case REQUEST_PENDING:
+    /* A connection that has ended shows it only after its last bytes. */
+    if (!config->transport->is_connected(config->transport_context, client->connection))
+      close_client(server, client);
     break;
   }
 }
@@ -629,19 +618,17 @@ static jb_http_client_t *free_client(const jb_http_server_t *server) {
 }
 
 /* A connection that has already ended takes no place, which would refuse a
- * client behind it. The count bounds a poll while such connections keep coming. */
-static void accept_clients(const jb_http_server_t *server) {
+ * client behind it. The count bounds a poll while such connections keep coming.
+ * A handler that closed the clients may have closed the listener too. */
+static void accept_clients(jb_http_server_t *server) {
   const jb_transport_t *transport = server->config->transport;
   void *context = server->config->transport_context;
-  for (size_t taken = 0u; taken <= server->config->max_clients; ++taken) {
-    void *connection = NULL;
-    jb_net_endpoint_t remote = {JB_NET_AF_UNSPEC, {0u}, 0u, 0u, 0u};
-    if (transport->accept(context, &connection, &remote) != HAL_OK || connection == NULL)
-      return;
-    if (!transport->is_connected(context, connection)) {
-      transport->close(context, connection);
-      continue;
-    }
+  size_t budget = server->config->max_clients + 1u;
+  jb_net_endpoint_t remote;
+  uint32_t accepted_ms;
+  void *connection;
+  while (!server->closed && (connection = jb_http_accept_live(transport, context, &budget, &remote,
+                                                              &accepted_ms)) != NULL) {
     jb_http_client_t *client = free_client(server);
     if (client == NULL) {
       transport->close(context, connection);
@@ -649,8 +636,9 @@ static void accept_clients(const jb_http_server_t *server) {
     }
     client->connection = connection;
     client->remote = remote;
-    client->started_ms = now_ms(server);
+    client->started_ms = accepted_ms;
     request_buffer(server, client)[0] = '\0';
+    poll_client(server, client);
   }
 }
 
@@ -658,11 +646,12 @@ void jb_http_server_poll(jb_http_server_t *server) {
   if (server == NULL || server->polling)
     return;
   server->polling = true;
-  accept_clients(server);
+  server->closed = false;
   for (size_t i = 0u; i < server->config->max_clients; ++i) {
     if (server->clients[i].connection != NULL)
       poll_client(server, &server->clients[i]);
   }
+  accept_clients(server);
   server->polling = false;
 }
 

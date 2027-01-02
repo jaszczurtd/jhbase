@@ -56,7 +56,8 @@ without waiting. A slow client therefore does not delay the others. The
 configuration must outlive the server, so a constant is the usual choice.
 
 When all `max_clients` places are taken, the server closes the next connection
-at once. A connection that its client ended before the server could accept it
+at once. A place that becomes free during a call takes a waiting client in the
+same call. A connection that its client ended before the server could accept it
 takes no place, so clients that gave up do not push out the one behind them. The
 server still answers a whole request that arrived before that end.
 
@@ -68,9 +69,10 @@ one. The prefix `/files` covers `/files` and `/files/a`, but not `/files2`.
 A connection carries one request, and the server closes it after the answer.
 The whole request, headers and body, has to fit in `max_request` bytes; a larger
 one gets 413. A body needs `Content-Length`. The server answers 400 to
-`Transfer-Encoding`, to a repeated `Content-Length` and to a header line
-without a colon, because another reader could find a different end of such
-a request. Bytes behind a complete request are ignored.
+`Transfer-Encoding`, to a repeated `Content-Length`, to a header line that does
+not start with a name and a colon right behind it, to a NUL in the headers and
+to a CR or LF there that does not end a line, because another reader could find
+a different end of such a request. Bytes behind a complete request are ignored.
 
 A request that is not complete within the timeouts of the configuration gets
 408. The server checks them before it reads, so bytes found after a limit no
@@ -94,6 +96,8 @@ headers of its own, and the headers that the server writes itself, such as
 of the prepared body.
 
 A handler may add and remove routes and call `jb_http_server_close_clients()`.
+After that it may close the listener, because the running call accepts no more
+connections.
 A nested `jb_http_server_poll()` does nothing. One server belongs to one
 thread; separate servers are independent.
 

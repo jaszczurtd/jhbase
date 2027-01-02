@@ -15,8 +15,9 @@ z których korzysta JaszczurHAL. HAL używa też jej
 [funkcji kolejności bajtów i rdzenia SHA-256](doc/pl/bytes.md); rdzeń
 kompiluje do swoich bibliotek firmware.
 Biblioteka nie konfiguruje ani nie linkuje HAL.
-[Serwer HTTP i obsługa plików](doc/pl/http_server.md) działają na dowolnym
-połączeniu, w firmware i w programach na komputerze. [Gniazda TCP
+[Serwer HTTP z obsługą plików](doc/pl/http_server.md) i [serwer WebSocket](doc/pl/websocket.md)
+korzystają z tego samego interfejsu transportu
+w firmware i w programach na komputerze. [Gniazda TCP
 i UDP](doc/pl/sockets.md) mają jedno API dla Linuksa, Windows i lwIP.
 
 Do kompilacji potrzebne są CMake co najmniej 3.22 i kompilator C11/C++17.

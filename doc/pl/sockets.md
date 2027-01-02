@@ -56,10 +56,10 @@ pierwsza zauważy funkcja wysyłająca, gniazdo pamięta: odbiorca też je zobac
 po bajtach, które zdążyły nadejść; Windows te bajty porzuca.
 
 `jb_tcp_close` wraca od razu, a system dostarcza jeszcze bajty, które przyjął.
-Druga strona może stracić ich resztę, jeśli sama nadal wysyła: na dane
-nadchodzące po zamknięciu system odpowiada zerwaniem połączenia. Gdy ma to
-znaczenie, odbieraj, dopóki druga strona nie skończy wysyłać, i dopiero wtedy
-zamknij gniazdo.
+Druga strona może stracić ich resztę, jeśli sama nadal wysyła albo gdy z jej
+danych ponad 8192 bajty czekają jeszcze na odczyt: system zrywa wtedy
+połączenie. Gdy ma to znaczenie, odbieraj, dopóki druga strona nie skończy
+wysyłać, i dopiero wtedy zamknij gniazdo.
 
 Przy czasie równym zero funkcja zwraca `HAL_EAGAIN`, gdy nic nie jest gotowe.
 `JB_NET_TIMEOUT_FOREVER` oznacza czekanie bez limitu. Przy każdym innym czasie

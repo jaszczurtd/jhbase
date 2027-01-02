@@ -213,8 +213,9 @@ bool jb_tcp_is_connected(jb_socket_t *socket);
 void jb_tcp_shutdown(jb_socket_t *socket);
 
 /** Close a TCP socket and return its entry to the pool. Bytes that the system
- * has accepted still go out, but a peer that goes on sending can lose their
- * rest, because the system answers it with a reset.
+ * has accepted still go out, but a peer that goes on sending or has more than
+ * 8192 bytes unread here can lose their rest, because the system answers it
+ * with a reset.
  * @param socket TCP socket, not used afterwards.
  */
 void jb_tcp_close(jb_socket_t *socket);

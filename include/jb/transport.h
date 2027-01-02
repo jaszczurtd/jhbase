@@ -34,7 +34,8 @@ typedef struct {
    * @param capacity Greatest number of bytes to read, never zero.
    * @param out_length Receives the number of bytes read; it is zero on entry.
    * @return HAL_OK, HAL_EAGAIN when nothing arrived, or another status, after
-   *         which the server closes the connection.
+   *         which the server closes the connection. HAL_OK with no bytes means
+   *         the same as HAL_EAGAIN.
    */
   hal_status_t (*receive)(void *context, void *connection, void *buffer, size_t capacity,
                           size_t *out_length);
@@ -44,7 +45,8 @@ typedef struct {
    * @param connection Open connection.
    * @param data Bytes to send.
    * @param length Number of bytes, never zero.
-   * @param out_sent Receives the number of accepted bytes; it is zero on entry.
+   * @param out_sent Receives the number of accepted bytes, also with HAL_EAGAIN;
+   *        it is zero on entry.
    * @return HAL_OK, HAL_EAGAIN when the send buffer is full, or another
    *         status, after which the server closes the connection.
    */
@@ -52,7 +54,8 @@ typedef struct {
                        size_t *out_sent);
 
   /** Tell whether the connection can still be used. A server asks right after
-   * accept and while it waits for a request.
+   * accept and while it waits for a request. The WebSocket server also asks
+   * about open clients.
    * @param context Transport context.
    * @param connection Open connection.
    * @return false when nothing more can be received; the server then closes the
@@ -60,7 +63,10 @@ typedef struct {
    */
   bool (*is_connected)(void *context, void *connection);
 
-  /** Close a connection. Bytes already accepted by send still go out.
+  /** Close a connection. Bytes already accepted by send still go out, unless
+   * the system resets the connection, as many do when unread input is left. A
+   * transport avoids that reset by reading and dropping the input first;
+   * jb_socket_transport drops up to 8192 bytes.
    * @param context Transport context.
    * @param connection Open connection; the server does not use it afterwards.
    */

@@ -7,10 +7,10 @@ wyłącznie własną kopię źródeł.
 
 | Etap | Kontrole |
 | --- | --- |
-| `host` | GCC Release/LTO, testy UTF-8/JSON/liczb/writera/literałów, kolejności bajtów/SHA-256, kontenerów, serwera HTTP i gniazd, operacje systemu plików, C++17, niezależna kontrola najkrótszego zapisu, kompilowane literały i przykłady C/C++, odrzucanie błędnego ABI, przykładowe aplikacje C i C++ korzystające z zainstalowanego pakietu. |
+| `host` | GCC Release/LTO, testy UTF-8/JSON/liczb/writera/literałów, kolejności bajtów/SHA-256, kontenerów, serwerów HTTP i WebSocket oraz gniazd, operacje systemu plików, C++17, niezależna kontrola najkrótszego zapisu, kompilowane literały i przykłady C/C++, odrzucanie błędnego ABI, przykładowe aplikacje C i C++ korzystające z zainstalowanego pakietu. |
 | `sanitizers` | Clang ASan, UBSan i LeakSanitizer obejmujące bibliotekę i programy testowe. |
 | `memcheck` | Valgrind uruchamia programy testowe, programy sprawdzające literały i przykłady. |
-| `fuzz` | Osobne przebiegi libFuzzer z ustalonym seedem dla parsera/UTF-8, dokładnych liczb/literałów, operacji writera, żądań HTTP i wysyłanych plików; każdy ma ograniczoną liczbę prób. |
+| `fuzz` | Osobne przebiegi libFuzzer z ustalonym seedem dla parsera/UTF-8, dokładnych liczb/literałów, operacji writera, żądań HTTP, wysyłanych plików i ramek WebSocket; każdy ma ograniczoną liczbę prób. |
 | `freestanding` | Buduje archiwa profili z `scripts/freestanding.sh` i linkuje program kontrolny. Zapisuje rozmiary i użycie stosu, odrzuca symbole alokacji we własnych obiektach i kompletnym programie. Uruchamia próby odrzucania błędnego ABI kompilatorami i flagami każdego profilu, bo część błędów pakowania zmienia tylko układ 32-bitowy. |
 | `comparison` | Przypięte porównanie coreJSON/yyjson z instrumentacją źródeł upstream i właściwego parsera. |
 | `clean` | Pierwszy configure/build/test w kopii źródeł ze spacjami, bez stanu buildu, potem build przyrostowy; wszystko najstarszym obsługiwanym CMake (`third_party/cmake_minimum_version.conf`). Każde `cmake_minimum_required` musi deklarować tę wersję. |
@@ -50,6 +50,8 @@ Fuzzing sprawdza też zakresy tokenów, relacje rodziców/rodzeństwa i zdekodow
 UTF-8. Fuzzery HTTP podają każde żądanie w całości i w kawałkach, a potem
 oczekują tej samej odpowiedzi, złożonej z jednej kompletnej wiadomości. Przy
 wysyłaniu plików sprawdzają też ścieżkę i bajty, które trafiają do zapisu.
+Fuzzer WebSocket podaje te same bajty dwukrotnie. Najpierw wysyła je jako
+ramki po nawiązaniu połączenia, a potem jako żądanie Upgrade na nowym połączeniu.
 Ograniczony przebieg jest smoke testem, nie dowodem pełnego pokrycia.
 
 Przygotuj raz źródła porównania, a potem uruchom pełną bramkę Linuksa:

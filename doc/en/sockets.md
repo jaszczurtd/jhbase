@@ -56,9 +56,9 @@ socket and reaches the receiver too, after the bytes that arrived before it;
 Windows drops those bytes.
 
 `jb_tcp_close` returns at once, and the system still delivers the bytes it has
-accepted. A peer that goes on sending can lose their rest: the system answers
-input after the close with a reset. When this matters, receive until the peer
-has ended its side, and close then.
+accepted. A peer can lose their rest when it goes on sending or when more than
+8192 of its bytes are still unread: the system then resets the connection. When
+this matters, receive until the peer has ended its side, and close then.
 
 With a timeout of zero a call returns `HAL_EAGAIN` when nothing is ready.
 `JB_NET_TIMEOUT_FOREVER` waits without a limit. With any other timeout a call

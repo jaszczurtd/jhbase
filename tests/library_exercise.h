@@ -7,6 +7,7 @@
 #include "jb/json_writer.h"
 #include "jb/literal.h"
 #include "jb/sha256.h"
+#include "jb/websocket.h"
 #include <jb/array.h>
 #include <string.h>
 #ifdef JB_TEST_UNICODE
@@ -91,12 +92,34 @@ static inline hal_status_t exercise_read(const char *path, size_t offset, void *
   return HAL_OK;
 }
 
+static const jb_transport_t exercise_transport = {exercise_accept, exercise_receive,
+                                                  exercise_send,   exercise_is_connected,
+                                                  exercise_close,  exercise_clock};
+
+static inline bool websocket_exercise(void) {
+  static exercise_client_t client = {
+      "GET /ws HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+      "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+      false,
+      {0},
+      0u};
+  static const jb_websocket_config_t config = {
+      &exercise_transport, &client, "/ws", 1u, 160u, 8u, 28u, 0u, 0u, 0u, 0u, true};
+  static _Alignas(void *) unsigned char memory[JB_WEBSOCKET_MEMORY_SIZE(1u, 160u, 8u, 28u)];
+  static jb_websocket_t server;
+  if (jb_websocket_init(&server, &config, memory, sizeof(memory)) != HAL_OK)
+    return false;
+  jb_websocket_poll(&server);
+  const hal_status_t status = jb_websocket_send(&server, 0u, JB_WEBSOCKET_MESSAGE_TEXT, "ok", 2u);
+  jb_websocket_close_clients(&server);
+  return status == HAL_OK && client.length >= 4u &&
+         memcmp(client.answer + client.length - 4u, "\x81\x02ok", 4u) == 0;
+}
+
 static inline bool http_exercise(void) {
   static exercise_client_t client = {"GET /f/a.txt HTTP/1.1\r\nHost: unit\r\n\r\n", false, {0}, 0u};
-  static const jb_transport_t transport = {exercise_accept,       exercise_receive, exercise_send,
-                                           exercise_is_connected, exercise_close,   exercise_clock};
-  static const jb_http_server_config_t server_config = {&transport, &client, 2u,  8u, 1u, 64u, 4u,
-                                                        4u,         200u,    32u, 0u, 0u, 0u,  0u};
+  static const jb_http_server_config_t server_config = {
+      &exercise_transport, &client, 2u, 8u, 1u, 64u, 4u, 4u, 200u, 32u, 0u, 0u, 0u, 0u};
   static void *server_memory[(JB_HTTP_SERVER_MEMORY_SIZE(2u, 8u, 1u, 64u, 4u, 200u, 32u) +
                               sizeof(void *) - 1u) /
                              sizeof(void *)];
@@ -145,7 +168,7 @@ static inline int library_exercise(void) {
   if (jb_load_be32(digest) != 0xba7816bfu || jb_load_le16(digest + 30) != 0xad15u) {
     return 10;
   }
-  if (!http_exercise()) {
+  if (!http_exercise() || !websocket_exercise()) {
     return 11;
   }
   static const char input[] = "{\"id\":18446744073709551615,\"gain\":0.22,\"unit\":\"V\"}";
